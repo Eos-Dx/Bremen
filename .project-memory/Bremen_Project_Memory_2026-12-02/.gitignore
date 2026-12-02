@@ -1,0 +1,8 @@
+# Original evidence contains internal infrastructure and patient-linked identifiers.
+# Keep it available locally for authorized audit; never commit it by default.
+/audit/raw/
+__pycache__/
+*.pyc
+*.sqlite3*
+*.pem
+.env
