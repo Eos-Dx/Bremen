@@ -210,6 +210,6 @@ replacement for biopsy/MRI/radiologist
 > **Note:** The package was renamed from `src/aramina` to `src/bremen` in PR 0003. All imports now use `bremen`.
 
 
-## Active inference roadmap (2026-10-20)
+## Active development roadmap
 
-For the next inference release block, read root ROADMAP.md and docs/adr/0019-independent-inference-releases-app-runner.md before planning changes. Follow IR-01–IR-07 in order; no ECS migration during this block. Five exact variants require separate inventory and parity evidence. The plans in .project-memory/pr/ir-01 through ir-07 are drafts, not review approvals. Existing scientific invariants and project-contract review gates remain binding. If historical planning conflicts with the new sequence, preserve historical evidence and follow the new roadmap only for this block's execution scope.
+Read root ROADMAP.md and the current approved PR plan before planning or implementation. The December 2026 rebaseline activates OBS-01 through OBS-05 (internal PR0175–0179), subject to existing review gates. Read the indexed Project Memory snapshot and OBS-007 requirements. Preserve ADR 0019 scientific/runtime boundaries, IR-01–IR-08 historical and unresolved acceptance gates, G-DEP-1 CLOSED, and deferred Model Release Management. No ECS migration or new infrastructure is authorized. The October plans are historical drafts, not review approvals. The root roadmap governs active sequencing; current repository evidence and approved contracts govern implementation.

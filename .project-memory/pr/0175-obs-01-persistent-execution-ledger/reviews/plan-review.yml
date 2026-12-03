@@ -1,0 +1,420 @@
+# Plan-review artifact — PR0175 / OBS-01 Persistent Scientific Execution Ledger
+# Written by: reviewer (plan-review role). Mode: independent DELTA review of PLAN revision 2.
+# Schema: .project-memory/review-artifact.schema.yml (artifact_types.plan-review)
+# Reviewed: 2026-12-03
+# This artifact replaces the canonical revision-1 review. Revision-1 identity,
+# verdict and warnings are preserved in REVIEW HISTORY below. The revision-1
+# review is NOT approval of revision 2.
+
+REVIEW ARTIFACT WRITTEN: ".project-memory/pr/0175-obs-01-persistent-execution-ledger/reviews/plan-review.yml"
+
+VERDICT: warning
+# warning = revision 2 resolves the architectural concerns W2 and W4–W16
+# without scientific, runtime-contract or scope regression. No blocker was
+# found in the plan. Remaining conditions:
+#   W1  — coder runner permission policy is unverified. This is a human gate
+#         that remains OPEN.
+#   NW1 — `ruff check .` (the W3 resolution) fails on the unchanged baseline,
+#         so the plan needs an explicit acceptance rule before precommit.
+# Coder execution stays prohibited until the human separately verifies and
+# accepts the runner permission policy.
+
+EVIDENCE:
+  head: "14eeaea7297e19337e29c40fe866f0d2ed0ebeca"
+  head_matches_expected: true
+  branch: "0175-obs-01-persistent-execution-ledger"
+  branch_matches_expected: true
+  previous_plan_sha256: "f40e20e07b2918d94b326f6f12a551b089b0ef606f6e46ee3b15838305e6a81d"
+  previous_verdict: warning
+  current_plan_path: ".project-memory/pr/0175-obs-01-persistent-execution-ledger/PLAN.md"
+  current_plan_sha256: "35111987d596cdee79b58105801e6f1713437ff2317a7a133f6c3e7a020da14e"
+  current_plan_sha256_matches_expected: true
+  plan_sha256_method: "shasum -a 256, computed independently by the reviewer"
+  staged_files: 8
+  staged_files_note: "Revision 1 had 7 staged files. AGENTS.md is newly staged as a human-owned W2 correction listed in PLAN.md section A."
+  unstaged_tracked_changes: "none (git diff --name-only is empty)"
+  git_diff_cached_check: "exit 0, no output"
+  overlay_comparison:
+    review_resolution_overlay: "ROADMAP.md, DATABASE_SCHEMA.md and PLAN.md in ~/Downloads/Bremen_PR0175_review_resolution/overlay are byte-identical to the staged index versions."
+    original_obs01_overlay: "ARCHITECTURE_AUDIT, DEPLOYMENT and ROLLBACK are byte-identical to the staged versions (unchanged since revision 1). ROADMAP, DATABASE_SCHEMA and PLAN differ, as expected from revision 2."
+    manifest: "Resolution manifest.json old/new PLAN hashes match f40e20e0… and 35111987…."
+    coder_paths_json: "The 14 paths in coder_paths.json exactly match the PLAN.md section A coder-owned rows."
+
+REVIEW HISTORY:
+  - revision: 1
+    plan_sha256: "f40e20e07b2918d94b326f6f12a551b089b0ef606f6e46ee3b15838305e6a81d"
+    verdict: warning
+    blockers: 0
+    warnings: "W1–W16 (W1 was a mandatory pre-implementation gate)"
+    artifact_sha256_before_replacement: "bfd87d48ea6ca5a9d2cf2d1481c09a98c57b526958aaf287371d7631f437b413"
+    head: "14eeaea7297e19337e29c40fe866f0d2ed0ebeca"
+  - revision: 2
+    plan_sha256: "35111987d596cdee79b58105801e6f1713437ff2317a7a133f6c3e7a020da14e"
+    verdict: warning
+    blockers: 0
+    note: "This artifact."
+
+W1-W16 DISPOSITION:
+  - id: W1
+    status: conditional
+    finding: >
+      PLAN.md section A now names AGENTS.md as human-owned. It states that agent
+      runner changes are "separately reviewed human-only prerequisites, not
+      implementation paths", and it forbids coder edits to agents/. The canonical
+      artifacts are PLAN.md and IMPLEMENTATION_REPORT.md. coder_paths.json lists
+      exactly the 14 coder paths, with no blanket grant. However,
+      agents/coder.yml and agents/plan-review.yml are unchanged in the index and
+      the working tree. They still target PLAN.txt and IMPLEMENTATION_REPORT.txt
+      and deny .project-memory/** writes. PLAN.md line 14 still says "Current
+      agent configs expect .txt; human must resolve". No candidate runner config
+      exists in the repository, and the reviewer has no enforcement evidence. The
+      plan handles this correctly, but the gate is OPEN.
+  - id: W2
+    status: resolved
+    finding: >
+      The AGENTS.md section "Active development roadmap" now points to the root
+      ROADMAP.md, activates OBS-01–OBS-05 (PR0175–0179) and preserves ADR 0019,
+      the IR-01–IR-08 gates, G-DEP-1 CLOSED and deferred Model Release Management.
+      In ROADMAP.md, the embedded October H1 is now
+      "### Historical roadmap: independent inference releases on App Runner" under
+      "Historical October 2026 roadmap (content preserved; heading clarified)".
+      The only deleted ROADMAP line is that heading. The G-DEP-1 CLOSED row
+      (line 102) is intact, and test_g_dep_1_still_present and
+      test_g_dep_1_is_closed pass.
+  - id: W3
+    status: resolved_with_new_warning
+    finding: "`ruff check .` is now in the section F command list. See NW1: the unchanged baseline already fails."
+  - id: W4
+    status: resolved
+    finding: >
+      B2 now requires the coder to check that the writer is ready, alive and not
+      degraded, and that enqueue succeeded, before any wait. The wait is skipped
+      for a dead or unhealthy writer, a full queue or a failed enqueue. An ack
+      timeout opens a circuit, and later waits are skipped while unhealthy even if
+      the thread is alive. Only the writer can restore readiness, after a committed
+      transaction or a bounded health probe that includes the storage budget check.
+      A known failed acknowledgement is never waited on. The F4 test list covers
+      the skip, the circuit opening and the verified recovery.
+  - id: W5
+    status: resolved
+    finding: >
+      C2 adds explicit keyword-only private parameters on _execute_analysis_job,
+      with defaults. They are consumed there, never forwarded in **kwargs to the
+      fixed-signature _run_analysis_job (service.py:262-264), and never
+      serialized. Direct and background forwarding are both tested.
+  - id: W6
+    status: resolved
+    finding: >
+      C3 makes a missing run context mean run_id NULL and non_job
+      "unconditionally, overriding any deployment-level patient_analysis
+      default". The model_requirements.py dry-run (source line 483) validate and
+      predict calls never create model_requests or analysis_runs rows, and
+      model_requirements.py is not edited. A standalone validate/predict sequence
+      under the patient_analysis configuration is tested (F5).
+  - id: W7
+    status: resolved
+    finding: >
+      PLAN C4 now declares exactly five values: immediate_hit, raced_hit,
+      cold_ready, cold_failed and unknown. They match the schema doc. "cold_install"
+      no longer appears in the plan or docs. Both documents say cold_failed
+      covers failures after the observed first miss, including manifest checks
+      and admission before install. The mapping onto the ReleaseCache.install
+      branches (release_cache.py:281-324) is complete.
+  - id: W8
+    status: resolved
+    finding: >
+      C2 now captures the typed exception inside execute_model before
+      descriptor.failure turns it into a string (executor.py:60-64). It stores
+      only a safe stage enum and a typed code, never the error string. A
+      context-only stage marker brackets _register_default_providers and
+      _generate_job_reports (service.py:394-395), and the wrapper uses the last
+      failure boundary. Existing exception handling and report state are
+      unchanged. Tests cover typed-failure-before-projection and the
+      report-exception boundary. See NW3 for a marker-reset detail.
+  - id: W9
+    status: resolved
+    finding: >
+      B3 now repeats recovery on the writer at most once per 60 s, including on
+      idle queue timeouts. Each pass inspects at most 32 prior owners using a
+      rotating keyset cursor, so no owner is starved. It acquires only existing
+      lock files, nonblocking, releases the scan lock after transactional
+      reconciliation, and skips its own owner. Recovery waits while storage is
+      unavailable. It is idempotent and never fabricates completion or
+      duration. The core safety property still holds: an owner takes its lock
+      before registering, so a live peer can never be recovered. Test: an initially live
+      owner exits and is then recovered (F4). See NW4 and NW5.
+  - id: W10
+    status: resolved
+    finding: >
+      The plan now covers the database safety points:
+      - It forbids raw open/close of the DB file. sqlite3 is used for content and os.stat for size.
+      - Owner locks are separate lock files.
+      - The owner-lock descriptor is O_CLOEXEC and non-inheritable, and Popen close_fds and the restricted environment are preserved.
+      - The writer is a daemon thread and is never joined without a timeout. SQLite is closed only in the writer's finally.
+      - When the flush deadline expires, coverage is marked incomplete and a live connection is not forcibly closed.
+      - max_page_count is set and verified on every writer open from the real page_size, and an already oversized DB is rejected, not truncated.
+      All of these are tested in F4.
+  - id: W11
+    status: resolved
+    finding: >
+      Section D and the schema doc record a deliberate deviation: the
+      stage_executions, resource_measurements and model_inventory tables are
+      deferred to additive OBS-02/03/04 migrations, and all six entities remain
+      mandatory by OBS-05. F5 explicitly requires Bremen and Aramina job-path
+      integration tests, preserving Aramina patient-binding and side semantics
+      with synthetic data only.
+  - id: W12
+    status: resolved
+    finding: >
+      In one transaction, a missing run parent now keeps the observed outcome:
+      new_job stays new_job, and a reuse becomes reused_unobserved_job. run_id is
+      set to NULL, a missing-parent coverage counter is incremented, and no run or
+      rejection is invented. The plan (B2) and the schema doc agree. With a
+      single FIFO queue per process, run creation is always enqueued before the
+      request outcome on the route thread. A "missing parent" therefore means a
+      lost run (enqueue drop or failed write), not a reordered one. The NULL
+      link is semantically correct.
+  - id: W13
+    status: resolved
+    finding: >
+      Section G: a human or authorized reviewer captures sanitized output under
+      evidence/. The coder reports commands and results only and does not write
+      evidence/ unless authorized by contract.
+  - id: W14
+    status: resolved
+    finding: >
+      Section G requires the implementation report to map existing and new test
+      IDs, with observed results, to each project_contract safety invariant, and
+      to mark missing evidence explicitly.
+  - id: W15
+    status: resolved
+    finding: >
+      C1 adds an explicit isinstance(body_dict, dict) check "for analytics
+      eligibility only". The existing parse, Pydantic, delete_report and response
+      branches (jobs.py:36-81) are unchanged. F5 tests the non-object JSON
+      exclusion.
+  - id: W16
+    status: resolved
+    finding: >
+      Section G says that if pytest-cov is missing locally, coverage stays pending
+      until CI passes and is not waived. The plan allows no --no-cov and no silent
+      installation. pytest-cov is still absent from .venv (observed in revision 1),
+      and CI's 80% gate is unchanged.
+
+BLOCKERS: []
+
+NEW BLOCKERS: []
+
+WARNINGS:
+  # Schema-required summary of open warnings. Details are in W1-W16 DISPOSITION and NEW WARNINGS.
+  - "W1 (conditional, human gate OPEN): coder runner permission policy not verified or enforced."
+  - "NW1 (condition before precommit): `ruff check .` fails on the baseline (2670 errors); an acceptance rule is required."
+  - "NW2 (minor): recovery scans on the writer can trip the ack circuit."
+  - "NW3 (minor): report-stage marker must be cleared after report generation."
+  - "NW4 (minor): the cross-host ownership check mechanism is unspecified; hostname is unsafe."
+  - "NW5 (minor): editorial defects in PLAN.md, no semantic impact."
+
+NEW WARNINGS:
+  - id: NW1
+    severity: condition (must be settled before precommit-review)
+    topic: "`ruff check .` fails on the unchanged baseline"
+    detail: >
+      On HEAD 14eeaea with only the staged docs, `.venv/bin/ruff check .`
+      reports 2670 pre-existing errors, 594 of them under src/. The six existing
+      source files the coder will edit already have 63 errors (mostly BLE001,
+      RUF100 and I001), including service.py, executor.py, subprocess_runtime.py
+      and release_cache.py. PLAN.md lists `ruff check .` but gives no acceptance
+      rule. A precommit reviewer could therefore treat the run as failed. A coder
+      could also "fix" unrelated pre-existing findings in scientific-path files,
+      which is unrelated diff churn that the plan's minimal-change intent
+      forbids. Required interpretation, to be supplied by the human in the coder
+      task prompt (rank 1 in source_of_truth_order) or a plan amendment:
+      - Record the repo-wide `ruff check .` result as the pre-existing baseline.
+      - The four new observability modules and three new test files must be clean.
+      - Edited files must add no new findings compared with baseline.
+      - No `ruff --fix` and no fixing of pre-existing findings outside the instrumented lines.
+  - id: NW2
+    severity: minor
+    topic: "Ack circuit and recovery scans share the writer thread"
+    detail: >
+      A periodic recovery pass (up to 32 flock attempts plus a reconciliation
+      transaction) runs on the same writer thread that commits run-creation and
+      start acknowledgements. A slow pass can make a healthy-path ack time out
+      and open the circuit. The circuit heals on the next commit, and the job is
+      never blocked beyond 250 ms, so there is no safety impact. To avoid
+      spurious circuit trips, run recovery only when no ack waiters are pending,
+      or bound its duration. Report any observed trips in the overhead evidence.
+  - id: NW3
+    severity: minor
+    topic: "Report-stage marker must be cleared after report generation"
+    detail: >
+      An exception after _generate_job_reports returns, for example in the
+      final _jobs_lock block or the report-completed event append
+      (service.py:397-419), must not be attributed to report_generation. The
+      marker should be scoped (set on entry and cleared or replaced on normal
+      exit). Otherwise "retaining the last failure boundary" would mislabel
+      later failures. Add a test.
+  - id: NW4
+    severity: minor
+    topic: "'No cross-host use' check has no specified mechanism"
+    detail: >
+      B3 says recovery must "check ownership certainty and no cross-host use",
+      but it does not say what owner identity enables that check. Hostname is
+      unsafe: containers on one host have different hostnames, so a hostname
+      check would wrongly treat same-host owners as foreign. That is the safe
+      direction (rows left unresolved), but it would defeat recovery after
+      container replacement. Prefer relying on the documented deployment rule
+      (one local host, no network FS), plus a non-identifying installation token
+      stored beside the DB if any check is implemented. Document the choice.
+  - id: NW5
+    severity: minor
+    topic: "Editorial defects in PLAN.md (no semantic impact)"
+    detail: >
+      B2 contains a sentence fragment, "...known failed acknowledgement.  at
+      `_execute_analysis_job` entry...". C4 states the raced_hit rule twice. PLAN
+      line 14 still describes the agent .txt conflict in the present tense
+      (accurate, because agents/ is unchanged). None of these changes meaning.
+      Correct them only together with any other plan amendment, because any edit
+      requires a new review.
+
+INTERACTION ANALYSIS:
+  queue_ordering: "Unchanged and sound. One FIFO queue per process. Parent observations (request, then run reservation) are enqueued on the route thread before _executor.submit and before the request outcome. The W12 NULL-link path therefore applies only to truly lost parents."
+  transaction_boundaries: "W12 resolution writes request outcome, NULL link and missing-parent counter in one transaction. W9 reconciliation is transactional per pass and idempotent. W10 closes SQLite only on the writer."
+  missing_parent_handling: "FK rejection of orphan child rows (run and attempt events) is retained. Request admission outcomes are preserved without fabricated parents. No dangling identifiers."
+  writer_recovery: "Readiness is restored only by the writer after a verified commit or probe. Producers can only mark unhealthy. There is no producer-side optimistic reset (see NW2)."
+  fail_open: "Every unhealthy state (dead writer, full queue, circuit open, oversized DB, unknown schema, unsupported platform) skips waits and degrades to counted loss. Scientific execution, job status, locks, semaphore and timeouts are unaffected. The healthy-path wait is bounded at 250 ms."
+  concurrent_runtime_ownership: "The flock-before-register invariant plus nonblocking acquisition of existing lock files only, with no lock creation for foreign owners, means periodic recovery by any process can never finalize a live peer. Non-inheritable descriptors prevent Worker children from prolonging a dead owner's lock."
+
+VALIDATION:
+  - command: "git rev-parse --verify HEAD"
+    exit_code: 0
+    output: "14eeaea7297e19337e29c40fe866f0d2ed0ebeca"
+  - command: "git branch --show-current"
+    exit_code: 0
+    output: "0175-obs-01-persistent-execution-ledger"
+  - command: "git status --short"
+    exit_code: 0
+    output: "M .project-memory/memory_index.yml; A .../0175-.../PLAN.md; M AGENTS.md; M ROADMAP.md; A docs/observability/BREMEN_OBS007_{ARCHITECTURE_AUDIT,DATABASE_SCHEMA,DEPLOYMENT,ROLLBACK}.md; ?? .claude/; ?? .project-memory/BREMEN_HARNESS_CHECKPOINT_2026-12-02.md; ?? .project-memory/pr/0175-.../reviews/"
+  - command: "shasum -a 256 .project-memory/pr/0175-obs-01-persistent-execution-ledger/PLAN.md"
+    exit_code: 0
+    output: "35111987d596cdee79b58105801e6f1713437ff2317a7a133f6c3e7a020da14e"
+  - command: "git diff --cached --check"
+    exit_code: 0
+    output: "(empty)"
+  - command: "git diff --cached --stat"
+    exit_code: 0
+    output: "8 files changed, 357 insertions(+), 4 deletions(-). The deletions are 1 memory_index key, 2 AGENTS.md lines and 1 ROADMAP heading."
+  - command: "git diff --name-only; git diff --cached --name-only -- agents .project-memory/agents"
+    exit_code: 0
+    output: "(empty): no unstaged changes and no agent-config changes"
+  - command: "cmp of resolution and OBS01 overlays against staged index blobs"
+    exit_code: 0
+    output: "See EVIDENCE.overlay_comparison"
+  - command: ".venv/bin/python -m pytest -q -p no:cacheprovider tests/test_bremen_dependency_hygiene.py tests/test_platform_architecture_pr0162.py"
+    exit_code: 0
+    output: "23 passed in 1.77s"
+  - command: ".venv/bin/ruff check ."
+    exit_code: 1
+    output: "Found 2670 errors. (pre-existing baseline; see NW1)"
+  - command: ".venv/bin/ruff check src --statistics"
+    exit_code: 1
+    output: "Found 594 errors."
+  - command: ".venv/bin/ruff check <6 frozen existing source files> --statistics"
+    exit_code: 1
+    output: "Found 63 errors (BLE001 21, RUF100 18, I001 13, others)."
+  - command: "grep cold_install in PLAN.md and docs/observability/*.md"
+    exit_code: 1
+    output: "(no matches; enum unified)"
+  - command: "shasum -a 256 reviews/plan-review.yml (before replacement)"
+    exit_code: 0
+    output: "bfd87d48ea6ca5a9d2cf2d1481c09a98c57b526958aaf287371d7631f437b413"
+
+FILES READ:
+  - .project-memory/pr/0175-obs-01-persistent-execution-ledger/PLAN.md (revision 2, full)
+  - .project-memory/pr/0175-obs-01-persistent-execution-ledger/reviews/plan-review.yml (revision-1 artifact, before replacement)
+  - .project-memory/project_contract.yml
+  - .project-memory/review-artifact.schema.yml
+  - docs/observability/BREMEN_OBS007_DATABASE_SCHEMA.md (staged, plus diff against the OBS01 overlay)
+  - ROADMAP.md (staged diff and G-DEP-1 lines)
+  - AGENTS.md (staged diff)
+  - ~/Downloads/Bremen_PR0175_review_resolution/REVIEW_RESOLUTION.md, coder_paths.json, manifest.json, overlay/*
+  - ~/Downloads/Bremen_PR0175_OBS01/overlay/* (byte comparison)
+  - "Source cross-checks (read in revision-1 review, line references re-used): src/bremen/platform/jobs/service.py, src/bremen/platform/runtime/executor.py, src/bremen/platform/models/release_cache.py, src/bremen/api/model_requirements.py, src/bremen/api/http/routers/jobs.py"
+  - "NOT READ (restricted): .project-memory/Bremen_Project_Memory_2026-12-02/audit/**"
+
+FILES WRITTEN:
+  - .project-memory/pr/0175-obs-01-persistent-execution-ledger/reviews/plan-review.yml (replaced; revision-1 identity kept in REVIEW HISTORY)
+
+SNAPSHOT DELTA:
+  before_review: "8 staged files (revision 2 bundle including AGENTS.md); untracked .claude/, the checkpoint, and reviews/ holding the revision-1 artifact"
+  after_review: "Identical except that reviews/plan-review.yml was replaced by this delta review."
+
+SCOPE CHECK:
+  result: pass
+  notes: >
+    The coder path freeze is unchanged from revision 1: 4 new modules, 6
+    edits, 3 tests and 1 report. It matches coder_paths.json exactly. The only
+    new owned path is AGENTS.md, and it is human-owned. Coder edits to AGENTS.md
+    and agents/ are explicitly forbidden. model_requirements.py stays
+    unedited. No dependency, infrastructure, public API, Worker protocol,
+    release, threshold or scientific change is authorized.
+
+BREMEN CONTRACT CHECK:
+  result: pass_with_conditions
+  notes: >
+    Decision-support posture and Matador as system of record are unchanged.
+    Scientific invariants and runtime contracts (timeout, semaphore, READY,
+    reuse, H5 validation, feature order, thresholds, outputs) are preserved.
+    The conditions are W1 (runner permission gate) and NW1 (ruff acceptance rule).
+
+VALIDATION STRATEGY CHECK:
+  result: pass_with_conditions
+  notes: "F4 and F5 now test every W4–W15 behavior. NW1 must be settled for `ruff check .`. NW2 and NW3 add two small tests."
+
+EVIDENCE COMPLETENESS CHECK:
+  result: pass
+  notes: "Hashes, overlay byte comparisons, agent-config immutability and the ruff baseline were independently observed. No runner enforcement evidence exists, and none is claimed."
+
+BOUNDARY CONFIRMATIONS:
+  - "Planner wrote only PLAN.md: not confirmed. The bundle also changes AGENTS.md, ROADMAP.md, the schema doc and memory_index, all human/architect-owned per PLAN.md section A. This is intentional and not drift."
+  - "No code written: confirmed"
+  - "No tests written: confirmed"
+  - "No review artifact written (by planner): confirmed"
+  - "No Aramina-to-Bremen source rename performed: confirmed"
+  - "No Docker/CI/API/H5/model implementation planned: confirmed"
+  - "Plan Drift Gate required: yes. Committed PLAN.md must equal sha256 35111987d596cdee79b58105801e6f1713437ff2317a7a133f6c3e7a020da14e."
+  - "No git mutation commands run: confirmed"
+  - "Reviewer modified no plan, source, test, roadmap, AGENTS.md or agent configuration: confirmed"
+  - "Previous review verdict and plan checksum preserved in REVIEW HISTORY: confirmed"
+  - "Revision-1 review not treated as approval of revision 2: confirmed"
+
+CODER PERMISSION GATE STATUS:
+  status: OPEN — not verified
+  observed: >
+    agents/coder.yml (1.2.2-bremen-txt) and agents/plan-review.yml are
+    unchanged. They target PLAN.txt and IMPLEMENTATION_REPORT.txt and deny
+    .project-memory/** writes. No candidate runner configuration is in the
+    repository. coder_paths.json lists the correct 14 task-scoped paths, but
+    it is a bundle file, not enforced runner policy.
+  required_before_coder: >
+    The human must:
+    - Separately review and install a task-scoped runner policy granting write
+      access to exactly the 14 coder paths, including
+      .project-memory/pr/0175-obs-01-persistent-execution-ledger/IMPLEMENTATION_REPORT.md.
+    - Ensure the policy denies PLAN.md, reviews/, evidence/, AGENTS.md, agents/,
+      docs/** and all other paths.
+    - Demonstrate actual enforcement, for example a denied write to a
+      non-listed path, and record it.
+    This review does not approve any runner policy.
+
+NEXT REQUIRED ACTION: >
+  1. Human: settle NW1, either by an explicit ruff acceptance rule in the coder
+     task prompt or by a plan amendment (which triggers a new review).
+  2. Human: separately review, install and demonstrate enforcement of the
+     task-scoped coder runner policy (W1 gate). Coder execution remains
+     prohibited until that is done and accepted.
+  3. Human: commit the planning bundle with PLAN.md unchanged at sha256
+     35111987d596cdee79b58105801e6f1713437ff2317a7a133f6c3e7a020da14e.
+  4. Then invoke the coder with PLAN.md revision 2 and this review. Ask it to
+     take account of NW2–NW4 and record any deviations in IMPLEMENTATION_REPORT.md.
+  Do not start implementation before steps 1–3.

@@ -1,4 +1,41 @@
-# Active roadmap: independent inference releases on App Runner
+# Active roadmap: scientific execution observability and traceability
+
+Rebaseline: 2026-12-03. Proposed for PR0175, not deployed. Base repository commit `14eeaea7297e19337e29c40fe866f0d2ed0ebeca` after PR #238. This roadmap defines development order after human approval; it does not authorize production changes or certify scientific equivalence.
+
+## Current baseline and scope
+
+Independent Model Releases, file-based `bremen.worker.v1`, ReleaseCache and supervised subprocess routing are implemented in repository source. Project Memory reports five qualified Linux releases and Lightsail operation; the current production image/DNS, complete per-model acceptance and host-wide concurrency are not independently verified here. App Runner assumptions below are historical. Preserve IR-01–IR-08 contracts and unresolved gates, especially IR-08 legacy cleanup and model-six independent onboarding. Preserve historical G-DEP-1 CLOSED exactly. Do not mark earlier gates complete without evidence. No new clinical claims.
+
+## Active execution sequence: BREMEN-OBS-007
+
+| Internal PR | Logical ID | Deliverable | Gate |
+|---|---|---|---|
+| 0175 | OBS-01 | Architecture audit and persistent SQLite request/run/attempt ledger | Durable observed history, reuse, actual spawn distinction, safe ownership/recovery, failure isolation, regression |
+| 0176 | OBS-02 | OpenTelemetry HTTP/job/subprocess traceability and scientific latency | Verified context, failure boundaries and stage timings; immutable release compatibility; no fabricated inference duration |
+| 0177 | OBS-03 | Scoped CPU, RAM, I/O and temporary storage accounting | Proven attribution, measurement limits, overhead evidence |
+| 0178 | OBS-04 | Durable aggregates, Prometheus/Grafana contract and dynamic model inventory | Consistent metrics, bounded cardinality, restart/retention semantics, no patient IDs |
+| 0179 | OBS-05 | CSV, historical recovery, retention, backup/restore and production acceptance | All OBS-007 gates with explicit blockers and separate deployment approval |
+
+These are internal PR identifiers, not GitHub PR numbers. Each gate is required before advancing to risky next work. No new orchestration, monitoring service, model registry, resource limits, clinical audit or patient identity scheme. Keep current central Alloy/Tempo/Prometheus/Grafana/Loki and Lightsail. Frozen releases, scientific algorithms, QC, thresholds, features, protocol, timeout and semaphore semantics remain unchanged. Matador remains system of record. No automatic deployment. Full trace export, per-stage attribution and unique-patient metrics require verified boundaries/privacy approval; unavailable facts stay unknown.
+
+## Required reading for this block
+
+- [Project Memory snapshot](.project-memory/Bremen_Project_Memory_2026-12-02/README.md) and [agent handoff](.project-memory/Bremen_Project_Memory_2026-12-02/01-context/AGENT_HANDOFF.md)
+- [OBS-007 requirements](.project-memory/Bremen_Project_Memory_2026-12-02/04-observability/OBS007_REQUIREMENTS_EN.md) and [five-PR amendment](.project-memory/Bremen_Project_Memory_2026-12-02/04-observability/BREMEN_OBS007_ROADMAP_AMENDMENT.md)
+- [PR0175 plan](.project-memory/pr/0175-obs-01-persistent-execution-ledger/PLAN.md) and [source audit](docs/observability/BREMEN_OBS007_ARCHITECTURE_AUDIT.md)
+- [Project contract](.project-memory/project_contract.yml), existing ADR 0019 and scientific/runtime contracts; actual implementation and independent evidence take precedence over historical assumptions.
+
+## Deferred work (resume after OBS-05)
+
+Preserve remaining independent-release gates, Reference Builder / generic source contract, Self-Service Publish CI, controlled activation/rollback, continuous validation scheduler and Model Management Portal. Reuse observability for validation with separate activity classification. No prior PR IDs reused; assign internal IDs 0180+ only after checking existing work and dependencies. This is a sequencing decision, not completion or deletion of outstanding obligations.
+
+---
+
+## Historical October 2026 roadmap (content preserved; heading clarified)
+
+The following original roadmap is retained for audit and binding historical gates. Its hosting assumptions, proposed status and active sequence are superseded only by the approved December rebaseline above; unresolved scientific and dependency acceptance gates remain binding.
+
+### Historical roadmap: independent inference releases on App Runner
 
 Rebaseline: 2026-10-20. Status: proposed documentation baseline; implementation gates are NOT completed.
 

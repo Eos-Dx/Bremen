@@ -52,6 +52,7 @@ from bremen.contracts.inference_release import (
     validate_release_manifest,
 )
 from bremen.contracts.worker_protocol import PROTOCOL_ID
+from bremen.platform.observability import lifecycle as obs
 
 __all__ = [
     "DEFAULT_MAX_CACHE_BYTES",
@@ -279,9 +280,13 @@ class ReleaseCache:
         smoke step fails; in that case no READY marker exists.
         """
         reference = self.resolve(entry)
+        obs.cache_reference(reference)
         ready = self.read_ready(reference.digest)
+        obs.cache_initial(ready is not None)
         if ready is not None:
-            return self._installed(reference, ready)
+            installed = self._installed(reference, ready)
+            obs.cache_outcome("immediate_hit")
+            return installed
 
         digest = reference.digest
         manifest_bytes = self._fetch_manifest(reference)
@@ -295,7 +300,9 @@ class ReleaseCache:
         with self._install_lock(digest):
             ready = self.read_ready(digest)
             if ready is not None:
-                return self._installed(reference, ready)
+                installed = self._installed(reference, ready)
+                obs.cache_outcome("raced_hit")
+                return installed
 
             staging = os.path.join(self.root, f"{STAGING_PREFIX}{digest}-{uuid.uuid4().hex[:8]}")
             final_dir = os.path.join(self.root, digest)
@@ -321,7 +328,9 @@ class ReleaseCache:
         ready = self.read_ready(digest)
         if ready is None:  # pragma: no cover - defensive
             raise ReleaseCacheError("ready_marker_missing")
-        return self._installed(reference, ready)
+        installed = self._installed(reference, ready)
+        obs.cache_outcome("cold_ready")
+        return installed
 
     def read_ready(self, digest: str) -> dict[str, Any] | None:
         """Return the validated READY marker, or ``None`` when not READY."""

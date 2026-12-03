@@ -81,6 +81,7 @@ from bremen.platform.models.release_cache import (
     ReleaseCacheError,
     _restricted_environment,  # reuse the IR-04 security principle, not a copy
 )
+from bremen.platform.observability import lifecycle as obs
 
 __all__ = [
     "DEFAULT_INVOCATION_TIMEOUT_SECONDS",
@@ -258,20 +259,25 @@ class SubprocessRuntime:
         getter = getattr(self._entry, "get_runtime_release", None)
         return callable(getter) and bool(getter())
 
+    @obs.runtime_operation("requirements")
     def model_requirements(self) -> ModelRequirements:
         result = self._invoke(operation="requirements", model_input=None)
         try:
             return decode_model_requirements(result.payload)
         except WorkerProtocolError:
+            obs.worker_error("PROTOCOL_ERROR")
             raise ModelPreprocessingFailedError("worker_result_invalid") from None
 
+    @obs.runtime_operation("validate")
     def validate_model_input(self, model_input: ModelInput) -> ModelValidation:
         result = self._invoke(operation="validate", model_input=model_input)
         try:
             return decode_model_validation(result.payload)
         except WorkerProtocolError:
+            obs.worker_error("PROTOCOL_ERROR")
             raise ModelPreprocessingFailedError("worker_result_invalid") from None
 
+    @obs.runtime_operation("predict")
     def predict_model(
         self, model_input: ModelInput, *, on_features=None,
     ) -> RuntimePrediction:
@@ -285,20 +291,26 @@ class SubprocessRuntime:
         try:
             return decode_runtime_prediction(result.payload)
         except WorkerProtocolError:
+            obs.worker_error("PROTOCOL_ERROR")
             raise ModelPreprocessingFailedError("worker_result_invalid") from None
 
     # -- internals ---------------------------------------------------------
 
     def _invoke(self, *, operation: str, model_input: ModelInput | None) -> WorkerResult:
+        obs.attempt_stage("release_preparation")
         try:
             installed = self._cache.install(self._entry)
         except ReleaseCacheError:
             raise ModelConfigurationRequiredError("candidate_release_not_ready") from None
 
+        obs.installed_release(installed)
+        obs.attempt_stage("capacity")
         acquired = _CANDIDATE_SEMAPHORE.acquire(blocking=False)
+        obs.admitted(acquired)
         if not acquired:
             raise ModelInferenceFailedError("candidate_capacity_exhausted")
         try:
+            obs.attempt_stage("worker_staging")
             result = _run_worker(
                 installed,
                 operation=operation,
@@ -308,8 +320,10 @@ class SubprocessRuntime:
         finally:
             _CANDIDATE_SEMAPHORE.release()
 
+        obs.attempt_stage("result_validation")
         if result.status == "ok":
             return result
+        obs.worker_error(result.error.code)
         raise _map_worker_error(result.error)
 
 
@@ -423,6 +437,7 @@ def _spawn_and_supervise(
     supervision (HARD RULE: "unsupported process-group semantics should fail
     closed").
     """
+    obs.attempt_stage("worker_spawn")
     if os.name != "posix":
         raise ModelConfigurationRequiredError("unsupported_platform")
 
@@ -438,6 +453,7 @@ def _spawn_and_supervise(
         stderr=subprocess.PIPE,
         start_new_session=True,
     )
+    obs.spawned()
     try:
         stdout_data, stderr_data = process.communicate(timeout=timeout_seconds)
     except subprocess.TimeoutExpired:
@@ -446,7 +462,9 @@ def _spawn_and_supervise(
             process.communicate(timeout=grace_seconds + 2)
         with contextlib.suppress(Exception):
             process.wait(timeout=1)
+        obs.worker_finished(timed_out=True, returncode=process.returncode)
         return None, True
+    obs.worker_finished(timed_out=False, returncode=process.returncode)
     return (
         _Completed(
             returncode=process.returncode,
@@ -526,6 +544,7 @@ def _run_worker(
         )
         if timed_out:
             return _error_result(request, "TIMEOUT", "worker_invocation_timeout")
+        obs.attempt_stage("result_validation")
         return _read_and_validate_result(job_dir, request, completed.returncode)
     finally:
         shutil.rmtree(job_dir, ignore_errors=True)
