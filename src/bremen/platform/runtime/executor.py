@@ -22,6 +22,7 @@ from bremen.platform.sources.binding import source_checksum, validate_source_bin
 from bremen.platform.runtime.registry import get_default_registry, ModelNotFoundError
 from bremen.contracts.events import JobEvent, EventType
 from bremen.platform.events.context import WorkflowExecutionContext
+from bremen.platform.observability import lifecycle as obs
 
 
 def execute_model(descriptor, model_input, context=None, checksum=""):
@@ -58,6 +59,7 @@ def execute_model(descriptor, model_input, context=None, checksum=""):
             context.emit("runtime.output.completed", "output", "completed")
         return result
     except Exception as exc:
+        obs.typed_run_failure(exc)
         result = descriptor.failure(exc)
         if descriptor.telemetry:
             descriptor.telemetry("failed", descriptor, context, exc)
@@ -99,6 +101,7 @@ def execute(request: ExecutionRequest, *, registry=None, event_store=None):
         descriptor = registry.resolve(workflow_id)
     except ModelNotFoundError:
         descriptor = None
+    obs.stage("normalization")
     emit(EventType.NORMALIZATION_STARTED, "normalization", "started")
     try:
         checksum = source_checksum(request.container_path)
@@ -111,6 +114,7 @@ def execute(request: ExecutionRequest, *, registry=None, event_store=None):
             )
         measurements = getattr(canonical, "measurements", ())
     except Exception:
+        obs.run_failure("unknown", "normalization_failed", "normalization")
         emit(EventType.NORMALIZATION_FAILED, "normalization", "failed")
         return envelope("normalization_failed", {}, normalization="failed")
     emit(
@@ -123,6 +127,7 @@ def execute(request: ExecutionRequest, *, registry=None, event_store=None):
         },
     )
     if descriptor is None:
+        obs.run_failure("configuration_required", "model_resolution_failed", "model_resolution")
         emit(EventType.WORKFLOW_NOT_FOUND, "workflow", "failed", workflow=True)
         return envelope(
             "failed",
@@ -133,6 +138,8 @@ def execute(request: ExecutionRequest, *, registry=None, event_store=None):
             },
             checksum,
         )
+    obs.run_identity(descriptor)
+    obs.stage("execution")
     emit(
         EventType.WORKFLOW_RESOLVED,
         "workflow",
@@ -142,6 +149,7 @@ def execute(request: ExecutionRequest, *, registry=None, event_store=None):
     )
     emit(EventType.WORKFLOW_STARTED, "workflow", "started", workflow=True)
     if not descriptor.model_ready:
+        obs.run_failure("configuration_required", "workflow_unavailable", "model_resolution")
         emit(
             EventType.WORKFLOW_FAILED,
             "workflow",

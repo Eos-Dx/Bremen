@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from bremen.platform.observability import lifecycle as obs
 
 
 @asynccontextmanager
@@ -36,7 +37,11 @@ async def lifespan(app: FastAPI):
             initialize_registry(build_legacy_registry())
         except Exception:
             pass
-    yield
+    collector = obs.initialize()
+    try:
+        yield
+    finally:
+        obs.shutdown(collector)
 
 
 def create_app(version: str | None = None) -> FastAPI:

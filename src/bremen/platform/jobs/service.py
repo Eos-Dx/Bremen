@@ -25,6 +25,7 @@ from bremen.contracts.reports import (
 )
 from bremen.platform.runtime.executor import run_workflow_request
 from bremen.platform.runtime.registry import RuntimeRegistry
+from bremen.platform.observability import lifecycle as obs
 
 
 # ---------------------------------------------------------------------------
@@ -85,6 +86,7 @@ def _selected_aramina_request(
     )
 
 
+@obs.submission
 def create_analysis_job(
     container_id: str = "",
     *,
@@ -144,6 +146,10 @@ def create_analysis_job(
             )
             with _jobs_lock:
                 _jobs[job_id] = job
+                observed_run = obs.reserve_job(job)
+            obs.finish_run(observed_run, job, failure=(
+                "configuration_required", "model_resolution_failed", "model_resolution",
+            ))
             return job
 
     from bremen.platform.models.registry import get_model_entry
@@ -212,6 +218,7 @@ def create_analysis_job(
     # Insert job under lock — readers see a consistent initial state
     with _jobs_lock:
         _jobs[job_id] = job
+        observed_run = obs.reserve_job(job, selected_entry)
 
     execution_args = dict(
         container_id=container_id, workflow_id=workflow_id, h5_path=h5_path,
@@ -219,11 +226,18 @@ def create_analysis_job(
         patient_display_name=patient_display_name, analysis_author=analysis_author,
         prediction_comment=prediction_comment,
     )
+    if observed_run is not None:
+        execution_args["_obs_run"] = observed_run
+    obs.submit_run(observed_run)
     if background:
         try:
             _executor.submit(_execute_analysis_job, job, **execution_args)
         except Exception:
-            _fail_job(job)
+            try:
+                _fail_job(job)
+            finally:
+                obs.infrastructure_failure(observed_run, "job_submission")
+                obs.finish_run(observed_run, job)
     else:
         _execute_analysis_job(job, **execution_args)
     return job
@@ -246,17 +260,22 @@ def _fail_job(job):
     ))
 
 
-def _execute_analysis_job(job, **kwargs):
+def _execute_analysis_job(job, *, _obs_run=None, **kwargs):
     """Run outside the HTTP request; every accepted job reaches a terminal state."""
+    observed_entry = obs.executor_entry(_obs_run)
     with _jobs_lock:
         job.started_at = _utc_now()
         job.overall_status = "running"
-    try:
-        return _run_analysis_job(job, **kwargs)
-    except Exception:
-        _log.exception("Analysis worker failed")
-        _fail_job(job)
-        return job
+    with obs.run_scope(_obs_run, observed_entry):
+        try:
+            return _run_analysis_job(job, **kwargs)
+        except Exception:
+            obs.infrastructure_failure(_obs_run)
+            _log.exception("Analysis worker failed")
+            _fail_job(job)
+            return job
+        finally:
+            obs.finish_run(_obs_run, job)
 
 
 def _run_analysis_job(job, *, container_id, workflow_id, h5_path, model_id,
@@ -264,6 +283,7 @@ def _run_analysis_job(job, *, container_id, workflow_id, h5_path, model_id,
                       analysis_author, prediction_comment):
     job_id, request_id = job.job_id, job.request_id
     # Run the orchestrator with event capture (no lock held — may take seconds)
+    obs.stage("model_resolution")
     # In catalog mode, construct a fresh provider for the selected model
     from bremen.platform.models.registry import get_registry  # noqa: PLC0415
 
@@ -391,8 +411,10 @@ def _run_analysis_job(job, *, container_id, workflow_id, h5_path, model_id,
         job.completed_at = now
 
     # Generate reports (uses providers lock internally)
+    obs.stage("report_generation")
     _register_default_providers()
     _generate_job_reports(job)
+    obs.stage("execution")
 
     with _jobs_lock:
         if wf_result and wf_result.status == "completed":
@@ -421,6 +443,7 @@ def _run_analysis_job(job, *, container_id, workflow_id, h5_path, model_id,
     return job
 
 
+@obs.submission
 def submit_analysis_job(**kwargs):
     """Atomically reuse or reserve an analysis in this process, then schedule it.
 
@@ -429,7 +452,11 @@ def submit_analysis_job(**kwargs):
     """
     if not kwargs.get("model_id"):
         from bremen.platform.models.catalog import resolve_model
-        kwargs["model_id"] = resolve_model(None, workflow_id=kwargs["workflow_id"])
+        try:
+            kwargs["model_id"] = resolve_model(None, workflow_id=kwargs["workflow_id"])
+        except Exception:
+            obs.reject_request("model_resolution_failed", "model_resolution")
+            raise
     request = kwargs.get("aramina_request")
     patient = getattr(request, "patient_id", kwargs.get("patient_id", ""))
     patient = patient or kwargs.get("patient_display_name", "")
@@ -444,6 +471,7 @@ def submit_analysis_job(**kwargs):
                             summary.get("patient_id", summary.get("patient_display_name", "")),
                             summary.get("target_side", ""))
                 if identity[0] and existing == identity:
+                    obs.reuse_job(job)
                     return job, True
         return create_analysis_job(**kwargs, background=True), False
 

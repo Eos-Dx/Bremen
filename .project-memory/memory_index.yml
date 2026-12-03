@@ -79,7 +79,7 @@ index:
     description: "Runtime-captured evidence for a specific PR — populated by human reviewers or automated validation."
     steward: "human reviewers"
 
-active_inference_release_block:
+historical_inference_release_baseline_2026_10_20:
   status: proposed_documentation_baseline
   date: "2026-10-20"
   roadmap: ../ROADMAP.md
@@ -89,3 +89,22 @@ active_inference_release_block:
   pr_plans: pr/ir-01 through pr/ir-07
   hosting: existing_app_runner
   implementation_gates_completed: false
+
+# The October block is retained as historical; no old paths or evidence removed.
+active_observability_block:
+  status: proposed_pending_pr0175_review
+  date: "2026-12-03"
+  base_commit: "14eeaea7297e19337e29c40fe866f0d2ed0ebeca"
+  roadmap: ../ROADMAP.md
+  snapshot: Bremen_Project_Memory_2026-12-02/README.md
+  handoff: Bremen_Project_Memory_2026-12-02/01-context/AGENT_HANDOFF.md
+  requirements: Bremen_Project_Memory_2026-12-02/04-observability/OBS007_REQUIREMENTS_EN.md
+  amendment: Bremen_Project_Memory_2026-12-02/04-observability/BREMEN_OBS007_ROADMAP_AMENDMENT.md
+  architecture_audit: ../docs/observability/BREMEN_OBS007_ARCHITECTURE_AUDIT.md
+  plan: pr/0175-obs-01-persistent-execution-ledger/PLAN.md
+  internal_pr_sequence: ["0175", "0176", "0177", "0178", "0179"]
+  logical_sequence: [OBS-01, OBS-02, OBS-03, OBS-04, OBS-05]
+  hosting_reported: lightsail_eu_west_2
+  production_verified_in_this_audit: false
+  implementation_gates_completed: false
+  resume_deferred_work_after: OBS-05
