@@ -1,9 +1,7 @@
 name: ECR Publish
 
 on:
-  workflow_dispatch:
-  push:
-    branches: [main]
+  workflow_call:
 
 permissions:
   contents: read
@@ -14,6 +12,7 @@ env:
 
 jobs:
   publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
 
     steps:
@@ -46,9 +45,21 @@ jobs:
             -t "${IMAGE_URI}:latest" \
             .
 
+          # Smoke the exact image that will be published (no patient data).
+          docker run --rm --entrypoint python "${IMAGE_URI}:${IMAGE_TAG}" \
+            -c 'import bremen; from bremen.api.http.app import create_app; from bremen.api.http.deployment import DeploymentGate; create_app()'
           docker push "${IMAGE_URI}:${IMAGE_TAG}"
           docker push "${IMAGE_URI}:app-runner"
           docker push "${IMAGE_URI}:latest"
+
+          # A superseded main run must never move the deployment pointer backwards.
+          CURRENT_MAIN=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$CURRENT_MAIN" != "$IMAGE_TAG" ]; then
+            echo "Main advanced; skip CD approval for this image."
+            exit 0
+          fi
+          docker tag "${IMAGE_URI}:${IMAGE_TAG}" "${IMAGE_URI}:cd-approved"
+          docker push "${IMAGE_URI}:cd-approved"
 
   publish-training:
     if: github.ref == 'refs/heads/main'

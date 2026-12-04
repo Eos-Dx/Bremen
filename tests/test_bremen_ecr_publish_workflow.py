@@ -15,12 +15,30 @@ def test_ecr_publish_workflow_exists() -> None:
     assert WORKFLOW.is_file()
 
 
-def test_workflow_triggers_are_main_and_manual_only() -> None:
+def test_workflow_is_reusable_only() -> None:
     text = _workflow_text()
-    assert "workflow_dispatch:" in text
-    assert "push:" in text
-    assert "branches: [main]" in text or "- main" in text
-    assert "pull_request" not in text
+    triggers = text.split("\non:\n", 1)[1]
+    triggers = triggers.split("\npermissions:", 1)[0]
+    assert triggers.strip() == "workflow_call:"
+
+
+def test_ecr_publication_requires_successful_ci() -> None:
+    ci = Path(".github/workflows/quality.yml").read_text(
+        encoding="utf-8"
+    )
+    assert """
+  ecr:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: publish
+    uses: ./.github/workflows/ecr-publish.yml
+    secrets: inherit
+""" in ci
+    assert "\n  build:\n    needs: test\n" in ci
+    assert """
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+""" in ci
 
 
 def test_workflow_permissions_are_minimal_for_static_credentials() -> None:

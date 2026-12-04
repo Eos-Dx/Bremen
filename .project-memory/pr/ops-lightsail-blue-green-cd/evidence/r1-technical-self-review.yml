@@ -1,0 +1,87 @@
+REVIEW ARTIFACT WRITTEN: 'Standalone technical self-review; not installed in repository; not independent approval.'
+VERDICT: block
+BLOCKERS:
+  - id: B1
+    severity: high
+    path: ops/deployment/controller.py:430-445
+    finding: 'Abort restores file and requests nginx reload but only probes old loopback health. It can stop candidate, clear journal and announce ROLLBACK_OK without verifying actual public upstream.'
+    evidence: 'Mock reproduction: abort proxy_health calls=0; candidate stopped=True; journal cleared=True; notification=ROLLBACK_OK even when proxy_health would raise wrong upstream.'
+    required: 'Verify actual restored upstream identity before stopping candidate or clearing transaction; retain state on failure. For legacy, verify actual public routing with a reviewed equivalent check.'
+  - id: B2
+    severity: high
+    path: 'ops/deployment/golden.py:25-31; baseline src/bremen/platform/models/release_cache.py:274-300,371-412'
+    finding: 'Golden holds install lock but evict deletes READY entries without taking that lock. Shared cache and admitted old jobs can race during qualification.'
+    evidence: 'Static trace: install cold path invokes evict; evict calls shutil.rmtree directly; golden uses _install_lock. No live race reproduced.'
+    required: 'Protect cross-process cache use/eviction, or enforce exclusive qualification window; test race and candidate failure without damaging active workloads.'
+  - id: B3
+    severity: high
+    path: 'ops/deployment/controller.py:219-223,343-396; config.example.json:12-16'
+    finding: 'Point-in-time free-memory gate does not bound candidate startup/golden workload while old production accepts jobs on a no-swap 3.7 GiB host.'
+    evidence: 'Static review plus operator host snapshot. OOM not reproduced.'
+    required: 'Validate overlap under synthetic load; enforce a reviewed resource/admission budget protecting active jobs; no unattended deployment until acceptance.'
+  - id: B4
+    severity: process
+    path: '.project-memory/project_contract.yml; PRECOMMIT_REVIEW_PROMPT.txt; tests/test_bremen_ecr_publish_workflow.py'
+    finding: 'Approved plan, plan-review hash and frozen scope not supplied. Prompt permits four existing paths; operator added fifth tracked regression test.'
+    required: 'Record explicit approved scope and plan review, reconcile evidence and obtain genuinely independent review.'
+WARNINGS:
+  - id: W1
+    path: 'ops/deployment/controller.py:252-329; baseline src/bremen/api/fastapi_server.py:102-109'
+    finding: 'Worker count inferred from overridden environment and default command, not verified actual process count; effective new-image defaults, numeric UID/GID, supported Docker settings and port bindings need attestation. Enforce single worker before managed admission.'
+  - id: W2
+    path: 'apply_to_repo.py:43-52,60-61; ops/deployment/controller.py:456-477'
+    finding: 'Main-head check and cd-approved push are not atomic; digest can advance between last check and commit. Existing concurrency serializes main push runs, but does not prove strict latest-main semantics. Runtime approval can precede training job result by documented design. Validate workflow re-run and mutable pointer policy.'
+  - id: W3
+    path: 'ops/deployment/controller.py:420-428,550-555,576-594'
+    finding: 'Nonzero docker inspect is treated as missing candidate; distinguish daemon/permission failure from nonexistent. Unresolved transaction pauses polling; recovery is operator-driven, not fully automatic. Test interruption at every journal/marker/reload boundary.'
+  - id: W4
+    path: 'ops/deployment/controller.py:104-147,390-396,451-477; golden.py:12-32'
+    finding: 'Explicit nginx path not proven active by discovery; prepared candidate can wait indefinitely before promotion; revalidate freshness and route. Golden uses private warm-cache APIs; no exact-image lifecycle or authenticated synthetic API proof.'
+  - id: W5
+    path: 'src/bremen/api/http/deployment.py:19-22,29-69; ops/deployment/tests/test_deployment.py:87-134'
+    finding: 'Gate default off and tracked future completion look consistent; authorized status path, actual middleware stack, ASGI disconnect/SSE/auth integration, and full real package import remain untested here. Token existence is weaker than read/permission validation.'
+  - id: W6
+    path: 'ops/deployment/install-host.sh:11-21; README.md:65-74'
+    finding: 'Installer initial-only; controller update and retention procedures not automated. Existing monitoring selector may omit new names. Prometheus exporter only emits stdout; no installed collector integration.'
+VALIDATION:
+  reproduced_in_isolated_archive:
+    - 'sha256sum -c SHA256SUMS.txt: all 17 listed files OK'
+    - 'python -m unittest discover -s ops/deployment/tests -v: 16 passed; mock/stub import fallback possible'
+    - 'python -m compileall -q ops/deployment src/bremen: pass'
+    - 'bash -n ops/deployment/install-host.sh; bash -n ops/deployment/bremen-deploy.sh: pass'
+    - 'Mock rollback probe described in B1'
+  operator_reported:
+    - 'ECR workflow tests: 15 passed'
+    - 'Full pytest: 4588 passed, 19 skipped, 39 warnings, 32.53 s'
+    - 'git diff --check: no errors reported'
+  not_verified:
+    - 'Actual local staged diff and untracked contents; installer dry run only inspected statically'
+    - 'Full pytest coverage >=80%; complete architecture/dependency suite not independently rerun'
+    - 'Ruff: module unavailable in review environment'
+    - 'Exact production Docker build/start/import smoke; actual GitHub reusable workflow run'
+    - 'AWS, live nginx reload, host resources, golden fixtures, ledger, notifications, Grafana integration'
+FILES READ:
+  - 'All original ZIP entries including installer, config, units, README, controller, metrics, golden, notification, middleware, executor and tests'
+  - 'Baseline AGENTS.md, .project-memory/project_contract.yml, .project-memory/review-artifact.schema.yml'
+  - 'Baseline .github/workflows/ecr-publish.yml, .github/workflows/quality.yml, Dockerfile'
+  - 'Baseline src/bremen/api/http/app.py, fastapi_server.py, system_support.py, routers/jobs.py, routers/models.py, routers/events.py, routers/auth.py'
+  - 'Baseline src/bremen/platform/jobs/service.py, repository.py; models/registry.py, catalog.py, discovery.py, release_cache.py; runtime/subprocess_runtime.py; observability/lifecycle.py, storage.py (relevant sections)'
+  - 'Baseline docs/observability/BREMEN_OBS007_DEPLOYMENT.md and migration commands (relevant sections)'
+  - 'Baseline tests/test_bremen_ecr_publish_workflow.py and operator-provided test amendment/output'
+FILES WRITTEN:
+  - 'Standalone review report only; no repository source, plan or review file modified.'
+SNAPSHOT DELTA: 'Archive baseline 44303955666da815eb1ce4ed2bdc6840bb317267; user reports one additional tracked test amendment. Actual Mac checkout inaccessible.'
+PLAN COMPLIANCE: 'Not confirmed; B4.'
+BREMEN CONTRACT CHECK: 'No intended scientific changes, new IAM permissions, real patient requests, or diagnostic claims found in examined package. Operational safety blockers remain. Analytics defaults disabled; ownership recovery explicit; ephemeral history loss requires consent.'
+VALIDATION COMPLETENESS CHECK: 'Incomplete; coverage, Ruff, actual CI, image and host acceptance missing.'
+EVIDENCE COMPLETENESS CHECK: 'Incomplete; standalone self-review not independent evidence or authoritative repo artifact. Preserve actual test and review evidence in approved project location.'
+DIFF COMPLETENESS CHECK: 'Original archive and patch generator examined; actual local diff/staged paths not accessible; no assertion that only approved files changed.'
+BOUNDARY CONFIRMATIONS:
+  - 'Implementation followed approved PLAN.md: not confirmed'
+  - 'No review artifact written: confirmed for repository; standalone report generated externally'
+  - 'PLAN.md not modified: confirmed by this review'
+  - 'plan-review artifact not modified: confirmed by this review'
+  - 'Only PLAN.md-approved paths changed: not confirmed'
+  - 'Validation commands run and recorded: not confirmed for full requested set'
+  - 'No git mutation commands run: confirmed'
+  - 'No registry push or secrets introduced: confirmed by this review'

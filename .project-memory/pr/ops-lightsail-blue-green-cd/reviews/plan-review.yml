@@ -1,0 +1,148 @@
+REVIEW ARTIFACT WRITTEN: yes
+VERDICT: warning
+
+BLOCKERS: []
+
+WARNINGS:
+  - id: PROCESS-001
+    finding: >-
+      R2 implementation preceded an approved plan review. The operator's one-time OPS-CD-01 exception authorizes this retrospective review only; it does not rewrite history or relax later review gates. The plan and roadmap record the deviation explicitly.
+  - id: ACCEPTANCE-001
+    finding: >-
+      Actual ECR/image CI and controlled Lightsail acceptance remain pending by plan. The timer must remain disabled until those gates, measured cache/resource checks, and a separate operator authorization are recorded.
+
+EVIDENCE:
+  head: "44303955666da815eb1ce4ed2bdc6840bb317267"
+  branch: "ops/lightsail-blue-green-cd"
+  current_plan_path: ".project-memory/pr/ops-lightsail-blue-green-cd/PLAN.md"
+  current_plan_sha256: "ab6b0fa7d83ca8b89b9f395755034d63b9ff6d11dce445adc7abe7bf3db3493a"
+  staged_plan_sha256: "ab6b0fa7d83ca8b89b9f395755034d63b9ff6d11dce445adc7abe7bf3db3493a"
+  plan_hash_binding: "working tree and Git index contents match; SHA-256 recorded before this review artifact was written"
+  authorization: >-
+    Current operator message authorizes a one-time retrospective plan-review exception for OPS-CD-01 and requires independent plan review, SHA binding, precommit review, blocker resolution, CI, and separate operational acceptance. It expressly does not authorize production activation or unattended deployment. The staged operator-authorization.md records the separate scope/sequencing approval between OBS-01 and OBS-02.
+  historical_deviation: "R2 implementation preceded plan approval; acknowledged, not backdated or erased."
+  staged_scope: "26 paths; exact names listed under FROZEN SCOPE CHECK below."
+
+VALIDATION:
+  - command: "git rev-parse --verify HEAD"
+    exit_code: 0
+    output: "44303955666da815eb1ce4ed2bdc6840bb317267"
+  - command: "git branch --show-current"
+    exit_code: 0
+    output: "ops/lightsail-blue-green-cd"
+  - command: "git diff --name-only"
+    exit_code: 0
+    output: "empty; no unstaged tracked changes"
+  - command: "git diff --cached --name-only"
+    exit_code: 0
+    output: "26 staged paths; they match the plan's frozen implementation/evidence list"
+  - command: "shasum -a 256 .project-memory/pr/ops-lightsail-blue-green-cd/PLAN.md"
+    exit_code: 0
+    output: "ab6b0fa7d83ca8b89b9f395755034d63b9ff6d11dce445adc7abe7bf3db3493a"
+  - command: "git show :.project-memory/pr/ops-lightsail-blue-green-cd/PLAN.md | shasum -a 256"
+    exit_code: 0
+    output: "ab6b0fa7d83ca8b89b9f395755034d63b9ff6d11dce445adc7abe7bf3db3493a — index matches working tree"
+
+FILES READ:
+  - .project-memory/pr/ops-lightsail-blue-green-cd/PLAN.md
+  - .project-memory/pr/ops-lightsail-blue-green-cd/IMPLEMENTATION_REPORT.md
+  - .project-memory/pr/ops-lightsail-blue-green-cd/evidence/operator-authorization.md
+  - .project-memory/pr/ops-lightsail-blue-green-cd/evidence/r1-technical-self-review.yml
+  - .project-memory/pr/ops-lightsail-blue-green-cd/evidence/r2-blocked-precommit-review.yml
+  - .project-memory/pr/ops-lightsail-blue-green-cd/evidence/r2-final-regression.txt
+  - .project-memory/pr/ops-lightsail-blue-green-cd/evidence/r2-initial-coverage.txt
+  - ROADMAP.md
+  - .project-memory/project_contract.yml
+  - .project-memory/IMPLEMENTATION_REPORT_WORKFLOW.md
+  - .project-memory/review-artifact.schema.yml
+  - .project-memory/memory_index.yml
+  - .project-memory/Bremen_Project_Memory_2026-12-02/README.md
+  - .project-memory/Bremen_Project_Memory_2026-12-02/01-context/AGENT_HANDOFF.md
+  - .project-memory/Bremen_Project_Memory_2026-12-02/04-observability/OBS007_REQUIREMENTS_EN.md
+  - .project-memory/Bremen_Project_Memory_2026-12-02/04-observability/BREMEN_OBS007_ROADMAP_AMENDMENT.md
+  - .project-memory/pr/0175-obs-01-persistent-execution-ledger/PLAN.md
+  - .project-memory/pr/0175-obs-01-persistent-execution-ledger/reviews/plan-review.yml
+  - agents/plan-review.yml
+  - agents/roles/04_bremen_precommit_reviewer.md
+  - Dockerfile
+  - .github/workflows/ecr-publish.yml
+  - .github/workflows/quality.yml
+  - ops/deployment/README.md
+  - ops/deployment/controller.py
+  - ops/deployment/tests/test_deployment.py
+  - src/bremen/api/http/deployment.py
+  - src/bremen/platform/jobs/deployment.py
+
+FILES WRITTEN:
+  - .project-memory/pr/ops-lightsail-blue-green-cd/reviews/plan-review.yml
+
+SNAPSHOT DELTA:
+  captured_at_utc: "2026-12-04T14:24:37Z"
+  head: "44303955666da815eb1ce4ed2bdc6840bb317267"
+  staged_changes: "26 paths; implementation, plan, report, evidence, and ROADMAP amendment"
+  unstaged_tracked_changes: "none"
+  untracked_paths_left_untouched:
+    - .claude/
+    - .project-memory/BREMEN_HARNESS_CHECKPOINT_2026-12-02.md
+  note: "The current precommit-review artifact is reviewer-owned and will be rewritten after plan review; prior R2 blocked review is preserved under evidence."
+
+SCOPE CHECK:
+  verdict: pass
+  finding: >-
+    The staged paths match all 26 entries in the plan's frozen implementation/evidence list: the workflow and app integration, deployment package and tests, ROADMAP amendment, implementation report, authorization and prior review/validation evidence. The plan-review and precommit-review artifacts are explicitly reviewer-owned and outside packager scope. No unrelated untracked path was included.
+
+BREMEN CONTRACT CHECK:
+  verdict: pass
+  finding: >-
+    The plan separates runtime image delivery from model release promotion, preserves scientific and clinical contracts, adds no cloud resources or IAM scope, and keeps the systemd timer and analytics disabled by default. It requires a separate operator authorization before unattended deployment and preserves OBS-05 acceptance independently.
+
+VALIDATION STRATEGY CHECK:
+  verdict: pass
+  finding: >-
+    The plan requires deployment unit tests, full coverage regression, architecture/dependency checks, targeted Ruff and existing-file baseline comparison, compilation, shell syntax, whitespace checks, exact CI image smoke, plus controlled-host acceptance. It distinguishes code review/CI from operational acceptance and forbids real-patient smoke.
+
+EVIDENCE COMPLETENESS CHECK:
+  verdict: warning
+  finding: >-
+    The current operator authorization, exact plan hash, R1 technical review, prior R2 blocked review and R2 validation captures are explicitly inventoried. Actual CI/ECR and host acceptance evidence is not yet present and is correctly listed as a pending gate rather than claimed complete.
+
+DRIFT GATE:
+  verdict: warning
+  finding: >-
+    The operator approved the OPS-CD-01 sequencing amendment between OBS-01 and OBS-02; the updated ROADMAP and plan record it. The one-time process exception permits retrospective review but does not change prospective review requirements or authorize activation. The exact staged plan SHA-256 is bound above.
+
+FROZEN SCOPE CHECK:
+  - .github/workflows/ecr-publish.yml
+  - .github/workflows/quality.yml
+  - src/bremen/api/http/app.py
+  - src/bremen/platform/jobs/service.py
+  - tests/test_bremen_ecr_publish_workflow.py
+  - ops/deployment/README.md
+  - ops/deployment/bremen-deploy.service
+  - ops/deployment/bremen-deploy.sh
+  - ops/deployment/bremen-deploy.timer
+  - ops/deployment/config.example.json
+  - ops/deployment/controller.py
+  - ops/deployment/deployment_metrics.py
+  - ops/deployment/golden.py
+  - ops/deployment/install-host.sh
+  - ops/deployment/notify.py
+  - ops/deployment/tests/test_deployment.py
+  - src/bremen/api/http/deployment.py
+  - src/bremen/platform/jobs/deployment.py
+  - .project-memory/pr/ops-lightsail-blue-green-cd/PLAN.md
+  - ROADMAP.md
+  - .project-memory/pr/ops-lightsail-blue-green-cd/IMPLEMENTATION_REPORT.md
+  - .project-memory/pr/ops-lightsail-blue-green-cd/evidence/r1-technical-self-review.yml
+  - .project-memory/pr/ops-lightsail-blue-green-cd/evidence/r2-final-regression.txt
+  - .project-memory/pr/ops-lightsail-blue-green-cd/evidence/r2-initial-coverage.txt
+  - .project-memory/pr/ops-lightsail-blue-green-cd/evidence/r2-blocked-precommit-review.yml
+  - .project-memory/pr/ops-lightsail-blue-green-cd/evidence/operator-authorization.md
+
+BOUNDARY CONFIRMATIONS:
+  - "No implementation files edited: confirmed"
+  - "No PLAN.md or roadmap edited by reviewer: confirmed"
+  - "No dependency install or Docker command run: confirmed"
+  - "No Git mutation command run: confirmed"
+  - "No registry, AWS, Teams, or production operation run: confirmed"
+  - "Plan review is static; implementation tests run separately for precommit: confirmed"

@@ -1,0 +1,263 @@
+ cd ~/Projects/Python/Bremen && \
+source .venv/bin/activate && \
+test "$(git branch --show-current)" = "ops/lightsail-blue-green-cd" && \
+uv pip install --python .venv/bin/python pytest-cov && \
+.venv/bin/python -m pytest --cov=bremen --cov-report=term --cov-fail-under=80 -q && \
+git diff --check && \
+git status --short
+Resolved 7 packages in 23ms
+Installed 2 packages in 7ms
+ + coverage==7.18.0
+ + pytest-cov==7.1.0
+.......................................................................................................................................................................................................... [  4%]
+.......................................................................................................................................................................................................... [  8%]
+.......................................................................................................................................................................................................... [ 13%]
+.......................................................................................................................................................................................................... [ 17%]
+.......................................................................................................................................................................................................... [ 21%]
+.......................................................................................................................................................................................................... [ 26%]
+.......................................................................................................................................................................................................... [ 30%]
+.......................................................................................................................................................................................................... [ 35%]
+.......................................................................................................................................................................................................... [ 39%]
+.......................................................................................................................................................................................................... [ 43%]
+.......................................................................................................................................................................................................... [ 48%]
+.......................................................................................................................................................................................................... [ 52%]
+.........................................s.......................................s...................s...................s................................................................................ [ 57%]
+.......................................................................................................................................................................................................... [ 61%]
+.................................s...............................................................................................................................................................ss....... [ 65%]
+..............................................................................................s........................................................................................................... [ 70%]
+.......................................................................................................................................................................................................... [ 74%]
+.......................................................................................................................................................................................................... [ 78%]
+.......................................................................................................................................................................................................... [ 83%]
+......................sssssssssss......................................................................................................................................................................... [ 87%]
+.......................................................................................................................................................................................................... [ 92%]
+.......................................................................................................................................................................................................... [ 96%]
+...................................................................................................................................................................                                        [100%]
+================================================================================================ warnings summary ================================================================================================
+tests/test_aramina_v0213_package.py: 5 warnings
+tests/test_aramina_workflow_runtime.py: 31 warnings
+tests/test_bremen_standard_result_metadata_pr0159.py: 2 warnings
+  /Users/alexred/Projects/Python/Bremen/.venv/lib/python3.13/site-packages/sklearn/utils/validation.py:2823: UserWarning: X has feature names, but LogisticRegression was fitted without feature names
+    warnings.warn(
+
+tests/test_bremen_auth.py::TestJWTToken::test_algorithm_hs512_rejected
+  /Users/alexred/Projects/Python/Bremen/.venv/lib/python3.13/site-packages/jwt/api_jwt.py:149: InsecureKeyLengthWarning: The HMAC key is 48 bytes long, which is below the minimum recommended length of 64 bytes for SHA512. See RFC 7518 Section 3.2.
+    return self._jws.encode(
+
+tests/test_platform_architecture_pr0162.py::test_import_direction
+  /Users/alexred/.local/share/uv/python/cpython-3.13.12-macos-aarch64-none/lib/python3.13/ast.py:50: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x12045c130>
+    return compile(source, filename, mode, flags,
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/test_platform_architecture_pr0162.py::test_import_direction
+  /Users/alexred/.local/share/uv/python/cpython-3.13.12-macos-aarch64-none/lib/python3.13/ast.py:50: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x12045eb60>
+    return compile(source, filename, mode, flags,
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/test_platform_architecture_pr0162.py::test_import_direction
+  /Users/alexred/.local/share/uv/python/cpython-3.13.12-macos-aarch64-none/lib/python3.13/ast.py:50: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x12045da80>
+    return compile(source, filename, mode, flags,
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/test_platform_architecture_pr0162.py::test_import_direction
+  /Users/alexred/.local/share/uv/python/cpython-3.13.12-macos-aarch64-none/lib/python3.13/ast.py:50: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x12045ca90>
+    return compile(source, filename, mode, flags,
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/test_platform_architecture_pr0162.py::test_import_direction
+  /Users/alexred/.local/share/uv/python/cpython-3.13.12-macos-aarch64-none/lib/python3.13/ast.py:50: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x11b9373d0>
+    return compile(source, filename, mode, flags,
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/test_platform_architecture_pr0162.py::test_import_direction
+  /Users/alexred/.local/share/uv/python/cpython-3.13.12-macos-aarch64-none/lib/python3.13/ast.py:50: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x12045c4f0>
+    return compile(source, filename, mode, flags,
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================================================================================================= tests coverage =================================================================================================
+_______________________________________________________________________________ coverage: platform darwin, python 3.13.12-final-0 ________________________________________________________________________________
+
+Name                                                                   Stmts   Miss  Cover
+------------------------------------------------------------------------------------------
+src/bremen/__init__.py                                                    10      0   100%
+src/bremen/__main__.py                                                   116     37    68%
+src/bremen/api/__init__.py                                                 1      0   100%
+src/bremen/api/fastapi_contracts.py                                       26      0   100%
+src/bremen/api/fastapi_server.py                                          40     40     0%
+src/bremen/api/feature_artifact_prediction.py                             67      1    99%
+src/bremen/api/http/__init__.py                                            0      0   100%
+src/bremen/api/http/app.py                                                57      5    91%
+src/bremen/api/http/auth_config.py                                        12      0   100%
+src/bremen/api/http/deployment.py                                         50     34    32%
+src/bremen/api/http/dev_support.py                                        13      0   100%
+src/bremen/api/http/http_policy.py                                        73      3    96%
+src/bremen/api/http/routers/__init__.py                                    0      0   100%
+src/bremen/api/http/routers/auth.py                                       82     13    84%
+src/bremen/api/http/routers/events.py                                     93     11    88%
+src/bremen/api/http/routers/jobs.py                                      175     14    92%
+src/bremen/api/http/routers/models.py                                     53      3    94%
+src/bremen/api/http/routers/reports.py                                    77      2    97%
+src/bremen/api/http/routers/sources.py                                    27      1    96%
+src/bremen/api/http/routers/system.py                                     14      0   100%
+src/bremen/api/http/routers/ui.py                                        122      0   100%
+src/bremen/api/http/system_support.py                                     43      5    88%
+src/bremen/api/jobs.py                                                    52     52     0%
+src/bremen/api/model_requirements.py                                     254     39    85%
+src/bremen/api/model_source.py                                             8      0   100%
+src/bremen/api/schemas.py                                                114     35    69%
+src/bremen/api_docs_ui.py                                                  3      0   100%
+src/bremen/auth.py                                                       147      4    97%
+src/bremen/config.py                                                     218      4    98%
+src/bremen/contracts/__init__.py                                           0      0   100%
+src/bremen/contracts/canonical_input.py                                   46      0   100%
+src/bremen/contracts/events.py                                            83      2    98%
+src/bremen/contracts/execution.py                                         39      1    97%
+src/bremen/contracts/inference_release.py                                271     16    94%
+src/bremen/contracts/legacy_errors.py                                      3      0   100%
+src/bremen/contracts/model_runtime.py                                     87      0   100%
+src/bremen/contracts/reports.py                                           43      0   100%
+src/bremen/contracts/request.py                                            9      0   100%
+src/bremen/contracts/results.py                                           32      0   100%
+src/bremen/contracts/trace.py                                             26      0   100%
+src/bremen/contracts/worker_protocol.py                                  591     60    90%
+src/bremen/control_room_ui.py                                              5      0   100%
+src/bremen/demo_capture.py                                                57      0   100%
+src/bremen/demo_config.py                                                 17      2    88%
+src/bremen/demo_evidence.py                                               96      2    98%
+src/bremen/demo_presentation.py                                          134      6    96%
+src/bremen/demo_run.py                                                    95     79    17%
+src/bremen/demo_smoke.py                                                 174     96    45%
+src/bremen/demo_ui.py                                                     45      0   100%
+src/bremen/feature_artifacts.py                                           96      7    93%
+src/bremen/h5_inputs.py                                                   51      3    94%
+src/bremen/logging_config.py                                              47      2    96%
+src/bremen/login_ui.py                                                     2      0   100%
+src/bremen/ml_plugin/__init__.py                                           3      0   100%
+src/bremen/ml_plugin/canonical.py                                        203    173    15%
+src/bremen/ml_plugin/entrypoint.py                                        64     11    83%
+src/bremen/ml_plugin/errors.py                                            16      1    94%
+src/bremen/ml_plugin/inference.py                                        114     17    85%
+src/bremen/ml_plugin/release.py                                          116     24    79%
+src/bremen/ml_plugin/variants.py                                          92     38    59%
+src/bremen/mlflow_tracking.py                                             65      5    92%
+src/bremen/model_artifacts.py                                            126     17    87%
+src/bremen/model_guide_ui.py                                               4      0   100%
+src/bremen/model_loader.py                                                18      0   100%
+src/bremen/model_package.py                                              126      6    95%
+src/bremen/model_package_source.py                                        49      0   100%
+src/bremen/model_packages/__init__.py                                      0      0   100%
+src/bremen/model_packages/aramina_v0213/__init__.py                        7      0   100%
+src/bremen/model_packages/aramina_v0213/aramina_preprocess_worker.py      78     55    29%
+src/bremen/model_packages/aramina_v0213/artifact_compat.py                67     25    63%
+src/bremen/model_packages/aramina_v0213/errors.py                         26      7    73%
+src/bremen/model_packages/aramina_v0213/inference.py                     232     17    93%
+src/bremen/model_packages/aramina_v0213/manifest.py                       24      0   100%
+src/bremen/model_packages/aramina_v0213/preprocessing.py                  74      3    96%
+src/bremen/model_packages/aramina_v0213/runtime.py                        32      0   100%
+src/bremen/model_packages/aramina_v0213/source_metadata.py               101     16    84%
+src/bremen/model_packages/aramina_v0213/symmetry.py                      120     12    90%
+src/bremen/model_packages/aramina_v0213/trace.py                          38      1    97%
+src/bremen/model_packages/bremen_v01/__init__.py                           6      0   100%
+src/bremen/model_packages/bremen_v01/bremen_preprocess_worker.py         101     55    46%
+src/bremen/model_packages/bremen_v01/decision.py                          59      0   100%
+src/bremen/model_packages/bremen_v01/features.py                         316     54    83%
+src/bremen/model_packages/bremen_v01/manifest.py                          33      1    97%
+src/bremen/model_packages/bremen_v01/predictor.py                         89      4    96%
+src/bremen/model_packages/bremen_v01/preprocessing.py                     49      5    90%
+src/bremen/model_packages/bremen_v01/runtime.py                          165     20    88%
+src/bremen/model_packages/bremen_v01/source_metadata.py                   94     10    89%
+src/bremen/model_packages/bremen_v01/symmetry_signals.py                 132     16    88%
+src/bremen/model_packages_bridge.py                                       19      2    89%
+src/bremen/model_playground_ui.py                                          8      0   100%
+src/bremen/modeling.py                                                   459     37    92%
+src/bremen/pipelines.py                                                  175     11    94%
+src/bremen/platform/__init__.py                                            0      0   100%
+src/bremen/platform/events/__init__.py                                     0      0   100%
+src/bremen/platform/events/context.py                                     28      0   100%
+src/bremen/platform/events/store.py                                      100      2    98%
+src/bremen/platform/events/trace.py                                       51      2    96%
+src/bremen/platform/events_trace.py                                       38     20    47%
+src/bremen/platform/jobs/__init__.py                                       0      0   100%
+src/bremen/platform/jobs/deployment.py                                    22      5    77%
+src/bremen/platform/jobs/models.py                                        44      0   100%
+src/bremen/platform/jobs/repository.py                                    76      4    95%
+src/bremen/platform/jobs/service.py                                      230     10    96%
+src/bremen/platform/jobs/values.py                                        21      1    95%
+src/bremen/platform/models/__init__.py                                     0      0   100%
+src/bremen/platform/models/catalog.py                                     54      1    98%
+src/bremen/platform/models/discovery.py                                  502     49    90%
+src/bremen/platform/models/registry.py                                   159      9    94%
+src/bremen/platform/models/release_cache.py                              634     90    86%
+src/bremen/platform/models/state.py                                      155     19    88%
+src/bremen/platform/observability/__init__.py                              0      0   100%
+src/bremen/platform/observability/contracts.py                            80      6    92%
+src/bremen/platform/observability/lifecycle.py                           595     67    89%
+src/bremen/platform/observability/storage.py                             222     25    89%
+src/bremen/platform/reports/__init__.py                                    0      0   100%
+src/bremen/platform/reports/bremen.py                                     63      3    95%
+src/bremen/platform/reports/decision_support.py                           50      0   100%
+src/bremen/platform/reports/diagnostics.py                                64      0   100%
+src/bremen/platform/reports/execution_events.py                           40      4    90%
+src/bremen/platform/reports/failures.py                                   31      0   100%
+src/bremen/platform/reports/mapper.py                                    108     12    89%
+src/bremen/platform/reports/runtime_projection.py                         67      3    96%
+src/bremen/platform/reports/service.py                                   136     22    84%
+src/bremen/platform/runtime/__init__.py                                    0      0   100%
+src/bremen/platform/runtime/executor.py                                  101      6    94%
+src/bremen/platform/runtime/registry.py                                   98      5    95%
+src/bremen/platform/runtime/subprocess_runtime.py                        217     23    89%
+src/bremen/platform/sources/__init__.py                                    0      0   100%
+src/bremen/platform/sources/binding.py                                    13      0   100%
+src/bremen/platform/sources/demo_storage.py                              164    127    23%
+src/bremen/platform/sources/legacy_input.py                               15      0   100%
+src/bremen/platform/sources/legacy_layouts.py                            692    119    83%
+src/bremen/platform/sources/preflight.py                                 212     54    75%
+src/bremen/platform/sources/registry.py                                  102     10    90%
+src/bremen/platform/sources/service.py                                   116     28    76%
+src/bremen/release_build/__init__.py                                       1      0   100%
+src/bremen/release_build/assemble.py                                     318    106    67%
+src/bremen/release_build/feature_wheel.py                                 56      2    96%
+src/bremen/release_build/provenance.py                                    39     27    31%
+src/bremen/release_build/wheel.py                                         88      4    95%
+src/bremen/report_ui.py                                                  128     15    88%
+src/bremen/start_page_ui.py                                                5      0   100%
+src/bremen/system_of_record.py                                            49      1    98%
+src/bremen/training/__init__.py                                            1      0   100%
+src/bremen/training/model_release.py                                      87      5    94%
+src/bremen/training/pipeline.py                                          257    105    59%
+src/bremen/training/publish_model_package.py                              26     26     0%
+src/bremen/training/publish_v01.py                                        54     41    24%
+src/bremen/training/train_classifier.py                                   19     19     0%
+src/bremen/workspace_ui.py                                                10      0   100%
+------------------------------------------------------------------------------------------
+TOTAL                                                                  13934   2299    84%
+Required test coverage of 80% reached. Total coverage: 83.50%
+4588 passed, 19 skipped, 45 warnings in 36.26s
+M  .github/workflows/ecr-publish.yml
+M  .github/workflows/quality.yml
+AM ops/deployment/README.md
+AM ops/deployment/bremen-deploy.service
+A  ops/deployment/bremen-deploy.sh
+A  ops/deployment/bremen-deploy.timer
+AM ops/deployment/config.example.json
+AM ops/deployment/controller.py
+A  ops/deployment/deployment_metrics.py
+A  ops/deployment/golden.py
+A  ops/deployment/install-host.sh
+A  ops/deployment/notify.py
+AM ops/deployment/tests/test_deployment.py
+M  src/bremen/api/http/app.py
+AM src/bremen/api/http/deployment.py
+A  src/bremen/platform/jobs/deployment.py
+M  src/bremen/platform/jobs/service.py
+M  tests/test_bremen_ecr_publish_workflow.py
+?? .claude/
+?? .project-memory/BREMEN_HARNESS_CHECKPOINT_2026-12-02.md
+?? .project-memory/pr/ops-lightsail-blue-green-cd/
+(.venv) ➜  Bremen git:(ops/lightsail-blue-green-cd) ✗

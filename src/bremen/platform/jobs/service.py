@@ -7,7 +7,7 @@ from bremen.platform.reports.service import _register_default_providers
 from bremen.platform.jobs.values import _utc_now
 
 import logging
-from concurrent.futures import ThreadPoolExecutor
+from bremen.platform.jobs.deployment import DeploymentExecutor
 from threading import Lock
 import uuid as _uuid
 from typing import Any
@@ -45,7 +45,7 @@ from bremen.platform.jobs.repository import (
 )
 
 _log = logging.getLogger(__name__)
-_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="bremen-job")
+_executor = DeploymentExecutor(max_workers=2, thread_name_prefix="bremen-job")
 _submission_lock = Lock()
 
 # Staged uploads registry

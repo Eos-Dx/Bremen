@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for a CI-approved Bremen image every five minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=5min
+AccuracySec=15s
+Unit=bremen-deploy.service
+
+[Install]
+WantedBy=timers.target
