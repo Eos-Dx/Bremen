@@ -101,4 +101,8 @@ def create_app(version: str | None = None) -> FastAPI:
     from bremen.api.http.routers import ui
 
     ui.register(app, version)
+
+    # Opt-in control mount; normal HTTP behavior unchanged without it.
+    from bremen.api.http.deployment import DeploymentGate
+    app.add_middleware(DeploymentGate)
     return app

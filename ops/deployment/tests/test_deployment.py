@@ -1,0 +1,259 @@
+"""Controller and admission unit tests; no AWS, Docker daemon or real Nginx needed."""
+import asyncio
+import importlib.util
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+OPS = Path(__file__).resolve().parents[1]
+ROOT = OPS.parents[1]
+sys.path.insert(0, str(OPS))
+# Directly load the pure tracker in a local test environment without Bremen dependencies.
+module_name = 'bremen.platform.jobs.deployment'
+try:
+    from bremen.api.http.deployment import DeploymentGate
+    from bremen.platform.jobs.deployment import DeploymentExecutor, pending_tasks
+except ModuleNotFoundError:
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        raise
+    spec = importlib.util.spec_from_file_location(module_name, ROOT / 'src/bremen/platform/jobs/deployment.py')
+    tracking = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = tracking
+    spec.loader.exec_module(tracking)
+    DeploymentExecutor, pending_tasks = tracking.DeploymentExecutor, tracking.pending_tasks
+    spec = importlib.util.spec_from_file_location('cd_gate_test', ROOT / 'src/bremen/api/http/deployment.py')
+    gate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gate)
+    DeploymentGate = gate.DeploymentGate
+import controller as c
+
+
+class RouteTests(unittest.TestCase):
+    def test_exact_route_and_maintenance(self):
+        original = b'server {\n  location / {\n    proxy_pass http://127.0.0.1:8081;\n  }\n}\n'
+        self.assertIn(b'127.0.0.1:8080;', c.route_for(original, 8081, 8080))
+        self.assertIn(b'return 503;', c.route_for(original, 8081, maintenance=True))
+        self.assertEqual(c.route_for(original, 8081), original)
+    def test_refuse_ambiguous_or_wrong_route(self):
+        for data in (b'proxy_pass http://127.0.0.1:8080;\n', b'proxy_pass http://127.0.0.1:8081;\n'*2, b'# proxy_pass http://127.0.0.1:8081;\n'):
+            with self.assertRaises(c.Blocked):
+                c.route_for(data, 8081, 8080)
+    def test_digest_validation(self):
+        self.assertTrue(c.DIGEST.fullmatch('sha256:' + 'a'*64))
+        self.assertFalse(c.DIGEST.fullmatch('latest'))
+    def test_atomic_file_replacement(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)/'state'
+            c.atomic(p, b'old'); c.atomic(p,b'new')
+            self.assertEqual(p.read_bytes(), b'new')
+            self.assertEqual(p.stat().st_mode & 0o777, 0o600)
+
+
+class ExecutorTests(unittest.TestCase):
+    def test_running_queued_and_cancelled_count(self):
+        self.assertEqual(pending_tasks(), 0)
+        started, release = threading.Event(), threading.Event()
+        def work():
+            started.set(); release.wait(3)
+        with DeploymentExecutor(max_workers=1) as ex:
+            first = ex.submit(work)
+            self.assertTrue(started.wait(2))
+            second = ex.submit(lambda: None)
+            self.assertEqual(pending_tasks(),2)
+            self.assertTrue(second.cancel())
+            self.assertEqual(pending_tasks(),1)
+            release.set(); first.result(2)
+        self.assertEqual(pending_tasks(),0)
+    def test_executor_submission_failure_balanced(self):
+        ex = DeploymentExecutor(max_workers=1); ex.shutdown()
+        with self.assertRaises(RuntimeError):
+            ex.submit(lambda: None)
+        self.assertEqual(pending_tasks(),0)
+    def test_executor_exception_balanced(self):
+        def bad():
+            raise ValueError('test')
+        with DeploymentExecutor(max_workers=1) as ex, self.assertRaises(ValueError):
+            ex.submit(bad).result(2)
+        self.assertEqual(pending_tasks(),0)
+
+
+class GateTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name)
+        (self.path/'token').write_text('secret')
+        self.calls=0
+        async def app(scope, receive, send):
+            self.calls+=1
+            await send({'type':'http.response.start','status':200,'headers':[]})
+            await send({'type':'http.response.body','body':b'ok'})
+        self.app=app
+        with patch.dict(os.environ, {'BREMEN_CD_CONTROL_DIR':str(self.path)}):
+            self.gate=DeploymentGate(app)
+    async def asyncTearDown(self):
+        self.tmp.cleanup()
+    async def call(self,path,method='GET',headers=(),gate=None):
+        output=[]
+        async def send(m): output.append(m)
+        async def receive(): return {'type':'http.request','body':b''}
+        await (gate or self.gate)({'type':'http','path':path,'method':method,'headers':list(headers)},receive,send)
+        return output
+    async def test_drain_blocks_new_jobs_and_keeps_health(self):
+        (self.path/'drain').touch()
+        self.assertEqual((await self.call('/demo/api/jobs','POST'))[0]['status'],503)
+        self.assertEqual((await self.call('/health'))[0]['status'],200)
+        self.assertEqual(self.calls,1)
+        (self.path/'drain').unlink()
+        self.assertEqual((await self.call('/demo/api/jobs','POST'))[0]['status'],200)
+    async def test_unauthorized_control_returns_404(self):
+        self.assertEqual((await self.call('/__bremen_cd/status'))[0]['status'],404)
+        self.assertEqual((await self.call('/__bremen_cd/status',headers=[(b'x-bremen-cd-token',b'wrong')]))[0]['status'],404)
+    async def test_missing_token_fail_closed(self):
+        (self.path/'token').unlink()
+        self.assertEqual((await self.call('/demo/api/jobs','POST'))[0]['status'],503)
+    async def test_disabled_passthrough(self):
+        with patch.dict(os.environ, {'BREMEN_CD_CONTROL_DIR':''}):
+            gate=DeploymentGate(self.app)
+        self.assertEqual((await self.call('/demo/api/jobs','POST',gate=gate))[0]['status'],200)
+    async def test_managed_child_process_fails_closed(self):
+        with patch.dict(os.environ, {'BREMEN_CD_REQUIRE_PID1':'true'}), patch.object(os,'getpid',return_value=42):
+            self.assertEqual((await self.call('/demo/api/jobs','POST'))[0]['status'],503)
+
+    async def test_stream_lifetime_count(self):
+        started, release=asyncio.Event(), asyncio.Event()
+        async def stream(scope,receive,send):
+            started.set(); await release.wait()
+        with patch.dict(os.environ,{'BREMEN_CD_CONTROL_DIR':str(self.path)}): gate=DeploymentGate(stream)
+        task=asyncio.create_task(self.call('/events',gate=gate))
+        await started.wait(); self.assertEqual(gate.inflight,1)
+        (self.path/'drain').touch()
+        self.assertEqual((await self.call('/other',gate=gate))[0]['status'],503)
+        release.set(); await task; self.assertEqual(gate.inflight,0)
+
+
+class TransactionTests(unittest.TestCase):
+    def setUp(self):
+        self.old = {'name':'old','port':8081,'image_id':'oldid','digest':'sha256:'+'b'*64,'managed':True}
+        self.new = {'name':'new','port':8080,'image_id':'newid','digest':'sha256:'+'a'*64,'managed':True}
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.route = Path(self.temp.name)/'nginx.conf'
+        self.original = b'proxy_pass http://127.0.0.1:8081;\n'
+        self.route.write_bytes(self.original)
+        self.tx = {'old':self.old,'new':self.new,'phase':'prepared','nginx':str(self.route),'fingerprints':{'model':'digest'}}
+        self.st = {'active':self.old,'blocked':[]}
+        self.cfg = {'enable_analytics':False,'drain_seconds':1,'nginx_config':'AUTO'}
+        self.ready = {'draining':True,'inflight':0,'pending':0,'analytics_ready':True,'release_fingerprints':{'model':'digest'}}
+
+    def mocks(self, **extra):
+        common = {'load': Mock(return_value=self.tx), 'inspect': Mock(side_effect=lambda n:{'Image':n+'id','State':{'Running':True}}),
+                      'approved': Mock(return_value=self.new['digest']), 'health': Mock(return_value=True),
+                      'status': Mock(return_value=self.ready), 'mark': Mock(),
+                      'wait_until': Mock(side_effect=lambda fn,*a: self.assertTrue(fn())),
+                      'nginx_apply': Mock(), 'original': Mock(return_value=self.original),
+                      'find_route': Mock(return_value=self.route), 'proxy_health': Mock(return_value=None),
+                      'qualify': Mock(), 'save': Mock(), 'clear': Mock(), 'stop_candidate': Mock(), 'announce': Mock(), 'finalize': Mock()}
+        common.update(extra)
+        return patch.multiple(c, **common)
+
+    def test_drain_then_qualification_then_commit(self):
+        order=[]
+        with self.mocks(mark=Mock(side_effect=lambda *a:order.append('close old')),
+                        wait_until=Mock(side_effect=lambda fn,*a: (self.assertTrue(fn()),order.append(a[-1]))),
+                        qualify=Mock(side_effect=lambda *a:order.append('qualify')),
+                        save=Mock(side_effect=lambda p,v:order.append(v['phase'])),
+                        finalize=Mock(side_effect=lambda *a:order.append('finalize'))):
+            c.promote(self.cfg,self.st)
+        self.assertEqual(order,['close old','old requests and executor drain','qualify','switching','Nginx cutover validation','committed','finalize'])
+
+    def test_drain_timeout_never_starts_candidate(self):
+        with self.mocks(wait_until=Mock(side_effect=c.Blocked('drain timeout'))):
+            with self.assertRaises(c.Blocked): c.promote(self.cfg,self.st)
+            c.qualify.assert_not_called()
+            c.nginx_apply.assert_not_called()
+
+    def test_abort_verifies_route_then_stops_candidate_then_opens_old(self):
+        order=[]
+        with self.mocks(nginx_apply=Mock(side_effect=lambda *a:order.append('route')),
+                        proxy_health=Mock(side_effect=lambda *a:order.append('verify')),
+                        stop_candidate=Mock(side_effect=lambda *a:order.append('stop new')),
+                        mark=Mock(side_effect=lambda *a:order.append('open old')),
+                        status=Mock(return_value={**self.ready,'draining':False})):
+            c.abort(self.cfg,self.st)
+        self.assertEqual(order,['route','verify','stop new','open old'])
+        self.assertIn(self.new['digest'],self.st['blocked'])
+
+    def test_failed_rollback_identity_preserves_journal_and_candidate(self):
+        with self.mocks(proxy_health=Mock(side_effect=c.Blocked('wrong upstream'))):
+            with self.assertRaises(c.Blocked): c.abort(self.cfg,self.st)
+            c.clear.assert_not_called()
+            c.stop_candidate.assert_not_called()
+            c.mark.assert_not_called()
+            self.assertEqual(c.announce.call_args.args[1],'ROLLBACK_FAILED')
+
+    def test_committed_abort_refused(self):
+        self.tx['phase']='committed'
+        with patch.object(c, 'load', return_value=self.tx), self.assertRaises(c.Blocked):
+            c.abort(self.cfg, self.st)
+
+    def test_legacy_qualification_requires_supervised_quiescence(self):
+        self.old['managed']=False
+        with self.mocks():
+            with self.assertRaises(c.Blocked): c.promote(self.cfg,self.st)
+            c.qualify.assert_not_called()
+
+    def test_legacy_rollback_requires_second_attestation(self):
+        self.old['managed']=False
+        with self.mocks(proxy_basic_health=Mock(),maintenance_probe=Mock()):
+            with self.assertRaises(c.Blocked): c.abort(self.cfg,self.st,legacy_route_verified=True)
+            self.assertEqual(self.tx['phase'],'legacy-restored')
+            c.clear.assert_not_called()
+            c.maintenance_probe.assert_called_once()
+            c.stop_candidate.assert_called_once()
+            c.abort(self.cfg,self.st,legacy_route_verified=True)
+            c.clear.assert_called_once()
+
+    def test_approval_change_after_proxy_before_commit(self):
+        with self.mocks(approved=Mock(side_effect=[self.new['digest'],self.new['digest'],'sha256:'+'c'*64])):
+            with self.assertRaises(c.Blocked): c.promote(self.cfg,self.st)
+            self.assertEqual(self.tx['phase'],'switching')
+            c.finalize.assert_not_called()
+
+    def test_daemon_failure_not_treated_as_absent(self):
+        with patch.object(c, 'docker', side_effect=c.Blocked('daemon unavailable')), self.assertRaises(c.Blocked):
+            c.stop_candidate(self.tx)
+
+    def test_resource_budget_requires_explicit_acceptance(self):
+        with self.assertRaises(c.Blocked): c.resource_gate({})
+        with self.assertRaises(c.Blocked): c.resource_gate({'resource_budget_confirmed':True})
+
+    def test_resource_gate_reserves_full_candidate_cap(self):
+        cfg={'resource_budget_confirmed':True,'exclusive_cache_access_confirmed':True,
+             'candidate_memory_mib':1536,'host_reserve_mib':1024,'candidate_cpus':1,
+             'min_available_mib':1536,'min_disk_gib':12}
+        with patch.object(Path, 'read_text', return_value='MemAvailable: 2000000 kB\n'), self.assertRaises(c.Blocked):
+            c.resource_gate(cfg)
+        with patch.object(Path,'read_text',return_value='MemAvailable: 3000000 kB\n'), patch.object(c.shutil,'disk_usage',return_value=Mock(free=100*1024**3)):
+            c.resource_gate(cfg)
+
+    def test_budget_verifies_kernel_not_just_inspect(self):
+        cfg={'candidate_memory_mib':1024,'candidate_cpus':1}
+        with patch.object(c, 'inspect', return_value={'HostConfig': {'Memory': 1024 ** 3, 'MemorySwap': 1024 ** 3, 'NanoCpus': 10 ** 9}}), patch.object(c, 'docker', return_value=Mock(stdout=b'max')), self.assertRaises(c.Blocked):
+            c.verify_budget('new', cfg)
+
+    def test_finalize_stops_old_before_opening_new(self):
+        self.tx['phase']='committed'
+        self.route.write_bytes(c.route_for(self.original,8081,8080))
+        order=[]
+        real_finalize=c.finalize
+        with self.mocks(docker=Mock(side_effect=lambda *a,**k:order.append(a[0])),
+                        mark=Mock(side_effect=lambda *a:order.append('open')),
+                        status=Mock(side_effect=[self.ready,{**self.ready,'draining':False}])):
+            real_finalize(self.cfg,self.st)
+        self.assertEqual(order,['stop','update','open'])
+
+if __name__=='__main__': unittest.main()

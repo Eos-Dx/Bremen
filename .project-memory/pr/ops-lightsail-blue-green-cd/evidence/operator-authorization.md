@@ -1,0 +1,7 @@
+# Operator authorization and evidence provenance — 2026-12-04
+
+Operator confirmed the proposed separate CD milestone between OBS-01 and OBS-02 and requested R3 packaging. Relevant direct response: “Да, согласен, это даже не блокер, это так бюрократический момент, поэтому давай делай.” This is approval of scope/sequencing, not an independent plan-review, approval hash, live host acceptance or authorization to enable unattended production deployment.
+
+R2 local reviewer reported canonical precommit-review.yml with verdict block: draft plan, absent plan-review and implementation report, ROADMAP conflict, staged trailing whitespace in jobs/deployment.py. B1–B4 not assessable because original criteria were not supplied in repo. R3 imports the actual original R1 self-review and preserves the prior R2 blocked artifact from the operator checkout verbatim. The prior canonical artifact is not overwritten by the installer.
+
+Operator supplied final terminal capture (r2-final-regression.txt): targeted Ruff all checks passed, full suite 4588 passed/19 skipped/45 warnings, coverage 83.49%. Earlier capture 83.50% is retained for comparison; not a second R3 result. Operator-reported reviewer also confirmed 26 deployment tests, compileall and bash syntax; existing-file Ruff diagnostics equal HEAD. Reviewer attributed six SQLite ResourceWarnings to existing tests/test_obs01_storage.py lines 101,106,117,133,151,396 and one subprocess stdout warning at 176. This is reported evidence, not independently reproduced by R3 packager.

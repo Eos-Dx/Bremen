@@ -77,6 +77,9 @@ jobs:
           print("VERSION_REGISTRY contains 0_3: OK")
           PY
 
+      - name: Deployment controller tests
+        run: python -m unittest discover -s ops/deployment/tests -v
+
       - name: Compile check
         run: python -m compileall src tests
 
@@ -152,3 +155,9 @@ jobs:
         run: |
           docker push ghcr.io/eos-dx/bremen:latest
           docker push ghcr.io/eos-dx/bremen:${{ github.sha }}
+
+  ecr:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: publish
+    uses: ./.github/workflows/ecr-publish.yml
+    secrets: inherit

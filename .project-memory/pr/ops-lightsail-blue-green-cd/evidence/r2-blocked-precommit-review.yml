@@ -1,0 +1,159 @@
+REVIEW ARTIFACT WRITTEN: yes
+VERDICT: block
+
+BLOCKERS:
+  - id: PLAN-001
+    finding: >-
+      The staged PLAN.md explicitly says DRAFT, retrospective scope record, and not approved; its directory has no plan-review.yml. The project contract requires plan-review approval before implementation. The active ROADMAP sequences OBS-01 through OBS-05 first and defers self-service publish CI, controlled activation/rollback, and continuous deployment until after OBS-05; it also says no automatic deployment. This diff adds an ECR approval workflow, a systemd polling timer, and an automatic deployment path. The draft itself says the formal plan-drift gate must be resolved before merge.
+    required_action: >-
+      Obtain an approved plan and resolve the roadmap sequencing/authorization conflict before merge; do not enable or operate the timer under this review.
+  - id: REPORT-001
+    finding: >-
+      The implementation report required by .project-memory/IMPLEMENTATION_REPORT_WORKFLOW.md is absent. The PR directory contains only PLAN.md, so the implementation decisions, deviations, safety checks, and evidence inventory cannot be reconciled with a coder report.
+    required_action: >-
+      Add the required implementation report through the project workflow, then rerun precommit review against its claims and the staged diff.
+  - id: VALIDATION-001
+    finding: >-
+      A required local diff check fails: git diff --cached --check exits 2 with "src/bremen/platform/jobs/deployment.py:37: new blank line at EOF." The requested no-implementation-changes constraint was respected; this was not edited.
+    required_action: >-
+      Correct the whitespace issue and rerun git diff --cached --check before commit.
+  - id: VALIDATION-002
+    finding: >-
+      The staged plan lists exact-image CI smoke and live-host transition, managed drain, rollback, Teams, and monitoring acceptance as validation gates. No PR exists for this branch and no CI/image or authorized live-host evidence was available to this review. These gates are not established by local unit/regression tests.
+    required_action: >-
+      Record the required CI and authorized non-production/live-host acceptance evidence before claiming the deployment gates complete.
+
+WARNINGS:
+  - id: WARN-001
+    finding: >-
+      Six reproducible SQLite ResourceWarnings originate in the pre-existing tests/test_obs01_storage.py at lines 101, 106, 117, 133, 151, and 396. Each uses `with sqlite3.connect(...)`; SQLite's connection context manager commits or rolls back but does not close the connection. A focused run also exposed one separate unclosed subprocess stdout wrapper from test_recovery_requires_existing_dead_owner_lock at line 176. These are test-resource leaks, outside the staged R2 files, and were not changed.
+  - id: WARN-002
+    finding: >-
+      The full regression produced 45 warnings. This review traced the six SQLite warnings requested and the additional subprocess wrapper warning; it did not classify the other full-suite warnings individually.
+  - id: WARN-003
+    finding: >-
+      B1–B4 are not defined in the staged draft plan, its directory, or the current approved PR0175 plan. The requested per-item closure therefore cannot be asserted from repository evidence; see the explicit closure section below.
+
+VALIDATION:
+  - command: >-
+      .venv/bin/python -m ruff check ops/deployment/controller.py ops/deployment/deployment_metrics.py ops/deployment/golden.py ops/deployment/notify.py ops/deployment/tests/test_deployment.py src/bremen/api/http/deployment.py src/bremen/platform/jobs/deployment.py
+    result: "exit 0 — all checks passed"
+  - command: >-
+      .venv/bin/python -m ruff check ops/deployment/controller.py ops/deployment/deployment_metrics.py ops/deployment/golden.py ops/deployment/notify.py ops/deployment/tests/test_deployment.py src/bremen/api/http/deployment.py src/bremen/platform/jobs/deployment.py src/bremen/api/http/app.py src/bremen/platform/jobs/service.py tests/test_bremen_ecr_publish_workflow.py
+    result: >-
+      exit 1 — 24 diagnostics in the three pre-existing modified Python files. Ruff JSON comparison against HEAD produced identical diagnostics for app.py (6), jobs/service.py (16), and test_bremen_ecr_publish_workflow.py (2); no diagnostic delta. All seven added deployment Python files were clean.
+  - command: ".venv/bin/python -m unittest discover -s ops/deployment/tests -v"
+    result: "exit 0 — 26 tests passed"
+  - command: >-
+      COVERAGE_FILE=/private/tmp/bremen-cd-precommit-r2.coverage PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -p no:cacheprovider --cov=bremen --cov-report=term-missing --cov-report=xml:/private/tmp/bremen-cd-precommit-r2-coverage.xml --cov-fail-under=80 -q
+    result: "exit 0 — 4588 passed, 19 skipped, 45 warnings; coverage 83.49% (80% required)"
+  - command: >-
+      .venv/bin/python -m compileall -q ops/deployment src/bremen/platform/jobs/deployment.py src/bremen/api/http/deployment.py
+    result: "exit 0"
+  - command: "bash -n ops/deployment/install-host.sh ops/deployment/bremen-deploy.sh"
+    result: "exit 0"
+  - command: "git diff --cached --check"
+    result: "exit 2 — new blank line at EOF in src/bremen/platform/jobs/deployment.py:37"
+  - command: >-
+      PYTHONTRACEMALLOC=5 .venv/bin/python -m pytest -q tests/test_obs01_storage.py tests/test_obs01_jobs.py tests/test_obs01_runtime.py -W always::ResourceWarning --tb=short
+    result: >-
+      37 passed; seven ResourceWarnings captured, including six SQLite connections allocated from tests/test_obs01_storage.py lines 101, 106, 117, 133, 151, and 396, and one unclosed subprocess stdout wrapper allocated at line 176.
+  - command: "GitHub PR search for repo:Eos-Dx/Bremen head:ops/lightsail-blue-green-cd"
+    result: "No pull request found; no remote CI/image-smoke result available to review."
+
+FILES READ:
+  - .github/workflows/ecr-publish.yml
+  - .github/workflows/quality.yml
+  - .project-memory/pr/ops-lightsail-blue-green-cd/PLAN.md
+  - ops/deployment/README.md
+  - ops/deployment/bremen-deploy.service
+  - ops/deployment/bremen-deploy.sh
+  - ops/deployment/bremen-deploy.timer
+  - ops/deployment/config.example.json
+  - ops/deployment/controller.py
+  - ops/deployment/deployment_metrics.py
+  - ops/deployment/golden.py
+  - ops/deployment/install-host.sh
+  - ops/deployment/notify.py
+  - ops/deployment/tests/test_deployment.py
+  - src/bremen/api/http/app.py
+  - src/bremen/api/http/deployment.py
+  - src/bremen/platform/jobs/deployment.py
+  - src/bremen/platform/jobs/service.py
+  - tests/test_bremen_ecr_publish_workflow.py
+  - Dockerfile (unchanged token/build boundary)
+  - ROADMAP.md
+  - .project-memory/project_contract.yml
+  - .project-memory/IMPLEMENTATION_REPORT_WORKFLOW.md
+  - .project-memory/review-artifact.schema.yml
+  - .project-memory/memory_index.yml
+  - .project-memory/Bremen_Project_Memory_2026-12-02/README.md
+  - .project-memory/Bremen_Project_Memory_2026-12-02/01-context/AGENT_HANDOFF.md
+  - .project-memory/Bremen_Project_Memory_2026-12-02/04-observability/OBS007_REQUIREMENTS_EN.md
+  - .project-memory/Bremen_Project_Memory_2026-12-02/04-observability/BREMEN_OBS007_ROADMAP_AMENDMENT.md
+  - .project-memory/pr/0175-obs-01-persistent-execution-ledger/PLAN.md
+  - .project-memory/pr/0175-obs-01-persistent-execution-ledger/reviews/plan-review.yml
+  - tests/test_obs01_storage.py
+
+FILES WRITTEN:
+  - .project-memory/pr/ops-lightsail-blue-green-cd/reviews/precommit-review.yml
+
+SNAPSHOT DELTA:
+  head: "44303955666da815eb1ce4ed2bdc6840bb317267"
+  branch: "ops/lightsail-blue-green-cd"
+  staged_paths: 19
+  unstaged_tracked_paths: 0
+  preexisting_untracked_paths:
+    - .claude/
+    - .project-memory/BREMEN_HARNESS_CHECKPOINT_2026-12-02.md
+  diff_summary: "1402 insertions, 10 deletions across 19 staged paths"
+  diff_check: "failed only on the added EOF blank line identified above"
+
+PLAN COMPLIANCE:
+  verdict: block
+  plan_path: .project-memory/pr/ops-lightsail-blue-green-cd/PLAN.md
+  plan_sha256: e4b8c2b14032c6ea155d96be77d56365c0ac6b40b40cef43281e1d8cf709a9d1
+  plan_status: "DRAFT; retrospective scope record; not approved"
+  plan_review: "missing"
+  implementation_report: "missing"
+  finding: >-
+    The implementation matches the paths listed in its draft scope, but there is no approved plan-review artifact to authorize those paths. The draft scope conflicts with current roadmap sequencing and its no-automatic-deployment boundary. No B1–B4 requirements are specified in this plan or its review artifacts.
+  B1_B4_closure:
+    B1: "not assessable — no B1 criterion found in the staged plan or approved review"
+    B2: "not assessable — no B2 criterion found in the staged plan or approved review"
+    B3: "not assessable — no B3 criterion found in the staged plan or approved review"
+    B4: "not assessable — no B4 criterion found in the staged plan or approved review"
+    overall: "NOT CLEARED — source criteria are absent"
+
+BREMEN CONTRACT CHECK:
+  scientific_contracts: "No scientific model, preprocessing, H5, result, threshold, or clinical wording paths changed."
+  operational_boundary: >-
+    The staged files add an automated deployment controller/timer and CD approval path, which are outside the currently active OBS-01–OBS-05 sequence and conflict with the roadmap's explicit no-automatic-deployment boundary. No production, registry, AWS, or Teams operation was performed by this review.
+  security_boundary: >-
+    No secret values were found in the staged source reviewed. The two BLE001 suppressions are narrow and reasoned: transaction recovery in controller.py and best-effort Teams notification in notify.py. CI continues to pass the existing private-dependency token as a Docker build argument, as the unchanged Dockerfile already expects.
+
+VALIDATION COMPLETENESS CHECK:
+  local_tests: "deployment unit suite and full coverage regression passed as recorded above"
+  local_static_checks: "new deployment Python Ruff, compileall, and shell syntax passed"
+  pending: "approved plan/review, implementation report, clean diff check, exact image CI smoke, and deployment acceptance evidence"
+
+EVIDENCE COMPLETENESS CHECK:
+  local_runtime_evidence: "Independently rerun in this review; coverage report and data written under /private/tmp only."
+  missing: >-
+    No canonical implementation-validation evidence directory/report, CI run artifact, or authorized host acceptance record was available. Full local suite results were independently reproduced.
+
+DIFF COMPLETENESS CHECK:
+  staged_paths_read: "19 of 19"
+  staged_paths_accounted_for: "yes"
+  unstaged_tracked_changes: "none"
+  untracked_paths: "left untouched; not part of staged implementation"
+
+BOUNDARY CONFIRMATIONS:
+  implementation_files_edited: "no"
+  tests_edited: "no"
+  plan_edited: "no"
+  plan_review_edited: "no"
+  only_repository_file_written: "this canonical precommit-review artifact"
+  git_mutation_commands_run: "no"
+  registry_or_production_operations_run: "no"
+  only_approved_paths_changed: "not confirmed — no approved plan-review exists"

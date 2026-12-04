@@ -1,6 +1,6 @@
 # Active roadmap: scientific execution observability and traceability
 
-Rebaseline: 2026-12-03. Proposed for PR0175, not deployed. Base repository commit `14eeaea7297e19337e29c40fe866f0d2ed0ebeca` after PR #238. This roadmap defines development order after human approval; it does not authorize production changes or certify scientific equivalence.
+Rebaseline: 2026-12-03; PR0175 implementation merged. Operator-approved sequencing amendment: 2026-12-04 (OPS-CD-01). Deployment acceptance remains pending. Base repository commit `14eeaea7297e19337e29c40fe866f0d2ed0ebeca` after PR #238. This roadmap defines development order after human approval; it does not authorize production changes or certify scientific equivalence.
 
 ## Current baseline and scope
 
@@ -11,12 +11,17 @@ Independent Model Releases, file-based `bremen.worker.v1`, ReleaseCache and supe
 | Internal PR | Logical ID | Deliverable | Gate |
 |---|---|---|---|
 | 0175 | OBS-01 | Architecture audit and persistent SQLite request/run/attempt ledger | Durable observed history, reuse, actual spawn distinction, safe ownership/recovery, failure isolation, regression |
+| — | OPS-CD-01 | Separate Lightsail runtime Blue/Green CI/CD | Independent plan/precommit review, CI-approved digest, supervised legacy transition, measured resource/cache and managed rollback acceptance before timer activation |
 | 0176 | OBS-02 | OpenTelemetry HTTP/job/subprocess traceability and scientific latency | Verified context, failure boundaries and stage timings; immutable release compatibility; no fabricated inference duration |
 | 0177 | OBS-03 | Scoped CPU, RAM, I/O and temporary storage accounting | Proven attribution, measurement limits, overhead evidence |
 | 0178 | OBS-04 | Durable aggregates, Prometheus/Grafana contract and dynamic model inventory | Consistent metrics, bounded cardinality, restart/retention semantics, no patient IDs |
 | 0179 | OBS-05 | CSV, historical recovery, retention, backup/restore and production acceptance | All OBS-007 gates with explicit blockers and separate deployment approval |
 
-These are internal PR identifiers, not GitHub PR numbers. Each gate is required before advancing to risky next work. No new orchestration, monitoring service, model registry, resource limits, clinical audit or patient identity scheme. Keep current central Alloy/Tempo/Prometheus/Grafana/Loki and Lightsail. Frozen releases, scientific algorithms, QC, thresholds, features, protocol, timeout and semaphore semantics remain unchanged. Matador remains system of record. No automatic deployment. Full trace export, per-stage attribution and unique-patient metrics require verified boundaries/privacy approval; unavailable facts stay unknown.
+These are internal PR identifiers, not GitHub PR numbers. Each gate is required before advancing to risky next work. For OBS work, no new orchestration, monitoring service, model registry, resource limits, clinical audit or patient identity scheme. OPS-CD-01 is a narrowly scoped exception for existing single-host runtime delivery: existing Nginx and Docker, a local systemd timer, bounded candidate CPU/RAM, and existing monitoring/Teams integration only. No new cloud infrastructure or IAM changes. Keep current central Alloy/Tempo/Prometheus/Grafana/Loki and Lightsail. Frozen releases, scientific algorithms, QC, thresholds, features, protocol, timeout and semaphore semantics remain unchanged. Matador remains system of record. No unattended deployment until documented OPS-CD-01 operational acceptance and separate operator authorization. OBS-05 retains full persistent ledger, historical recovery, retention, CSV, backup/restore and observability production acceptance; CD acceptance does not satisfy or waive OBS-05. Full trace export, per-stage attribution and unique-patient metrics require verified boundaries/privacy approval; unavailable facts stay unknown.
+
+## OPS-CD-01 — separate runtime delivery milestone
+
+Operator authorized insertion after merged OBS-01 (PR0175) and before OBS-02 (PR0176). Complete repository review/CI and separately authorized controlled host acceptance before enabling automatic CD and resuming OBS-02. This amendment does not claim completion or authorize deployment itself. The R2 implementation predates independent plan approval; preserve that deviation and original reviews rather than backdating approval. The exact plan and acceptance gates are in [.project-memory/pr/ops-lightsail-blue-green-cd/PLAN.md](.project-memory/pr/ops-lightsail-blue-green-cd/PLAN.md); operations are in [ops/deployment/README.md](ops/deployment/README.md). Runtime image delivery is distinct from model release promotion/activation. No automatic postcommit rollback, zero-downtime promise, durable job queue, clinical change, or ledger acceptance shortcut.
 
 ## Required reading for this block
 
@@ -27,7 +32,7 @@ These are internal PR identifiers, not GitHub PR numbers. Each gate is required 
 
 ## Deferred work (resume after OBS-05)
 
-Preserve remaining independent-release gates, Reference Builder / generic source contract, Self-Service Publish CI, controlled activation/rollback, continuous validation scheduler and Model Management Portal. Reuse observability for validation with separate activity classification. No prior PR IDs reused; assign internal IDs 0180+ only after checking existing work and dependencies. This is a sequencing decision, not completion or deletion of outstanding obligations.
+Preserve remaining independent-release gates, Reference Builder / generic source contract, Self-Service Publish CI, model release controlled activation/rollback, model continuous validation scheduler and Model Management Portal. Reuse observability for validation with separate activity classification. No prior PR IDs reused; assign internal IDs 0180+ only after checking existing work and dependencies. This is a sequencing decision, not completion or deletion of outstanding obligations.
 
 ---
 

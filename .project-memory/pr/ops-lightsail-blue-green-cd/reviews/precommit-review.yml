@@ -1,0 +1,296 @@
+REVIEW ARTIFACT WRITTEN: yes
+VERDICT: block
+
+BLOCKERS:
+  - id: CI-001
+    finding: >-
+      The plan requires actual CI validation, including the exact ECR image import
+      smoke. No pull request or remote CI run exists for
+      ops/lightsail-blue-green-cd, so this required gate has no result to review.
+      Local tests do not validate GitHub reusable-workflow execution, registry
+      publication, or startup/import of the published image.
+    required_action: >-
+      Run the branch through the authorized PR CI path and capture successful
+      quality and exact-image ECR smoke evidence before merge. Keep the timer
+      disabled; this review does not authorize production activation or
+      unattended deployment.
+
+WARNINGS:
+  - id: OPS-001
+    finding: >-
+      Separate operational acceptance remains open: supervised live route
+      rollback, managed-to-managed drain/recovery, external cache-writer
+      exclusion and local-bypass verification, measured host workload/resource
+      envelope, Teams delivery, and monitoring integration. The plan requires
+      these before enabling the timer. Current config defaults leave the timer,
+      analytics, resource acceptance, cache acceptance, and managed acceptance
+      disabled or false/zero.
+  - id: SQLITE-001
+    finding: >-
+      Six reproducible SQLite ResourceWarnings are emitted during
+      tests/test_platform_architecture_pr0162.py::test_import_direction; their
+      allocations trace to tests/test_obs01_storage.py lines 101, 106, 117, 133,
+      151, and 396. Each uses `with sqlite3.connect(...)`, whose connection
+      context manager commits or rolls back but does not close the connection.
+      A forced focused run also exposed an additional unclosed subprocess stdout
+      wrapper from test_recovery_requires_existing_dead_owner_lock at line 176.
+      These pre-existing test-resource leaks are outside this staged scope and
+      were not changed.
+  - id: WARNINGS-002
+    finding: >-
+      The full regression reports 45 warnings. This review traced the six
+      SQLite warnings and the separate subprocess wrapper under forced warning
+      capture; the remaining full-suite warnings were not individually
+      classified.
+  - id: ENV-001
+    finding: >-
+      The default node v26 installation could not start because dyld could not
+      load libsimdjson.33.dylib. The isolated JavaScript parse test and full
+      regression passed with the available node@22 binary; this is an execution
+      host issue, not a repository change.
+  - id: RUFF-001
+    finding: >-
+      Ruff passes on the deployment package and new deployment integration
+      files. The three existing modified Python files retain 6, 16, and 2
+      baseline diagnostics respectively; comparison against HEAD found no
+      diagnostic delta. A combined command including those legacy files exits
+      nonzero on the same 24 baseline diagnostics.
+  - id: R1-W2
+    finding: >-
+      The ECR approval tag and main-head checks are not one atomic transaction.
+      The implementation documents this boundary and uses immutable image
+      digests, but exact workflow behavior still requires the missing real CI
+      run and operator review if main advances during publication.
+
+VALIDATION:
+  - command: >-
+      PATH=/opt/homebrew/opt/node@22/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
+      COVERAGE_FILE=/private/tmp/bremen-ops-cd-final-node22.coverage
+      PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -p no:cacheprovider
+      --cov=bremen --cov-report=term-missing
+      --cov-report=xml:/private/tmp/bremen-ops-cd-final-node22-coverage.xml
+      --cov-fail-under=80 -q
+    result: >-
+      exit 0 — 4588 passed, 19 skipped, 45 warnings; coverage 83.49% (80%
+      required). The node@22 override was required because the default node@26
+      binary could not load a host dylib.
+  - command: ".venv/bin/python -m unittest discover -s ops/deployment/tests -v"
+    result: "exit 0 — 26 tests passed"
+  - command: >-
+      .venv/bin/python -m ruff check ops/deployment
+      src/bremen/api/http/deployment.py src/bremen/platform/jobs/deployment.py
+    result: "exit 0 — all checks passed"
+  - command: >-
+      Ruff diagnostic comparison against HEAD for
+      src/bremen/api/http/app.py, src/bremen/platform/jobs/service.py, and
+      tests/test_bremen_ecr_publish_workflow.py
+    result: >-
+      No diagnostic delta; existing counts remain 6, 16, and 2. The combined
+      check including these files exits 1 on the same 24 pre-existing
+      diagnostics.
+  - command: >-
+      .venv/bin/python -m compileall -q ops/deployment
+      src/bremen/platform/jobs/deployment.py src/bremen/api/http/deployment.py
+    result: "exit 0"
+  - command: "bash -n ops/deployment/install-host.sh ops/deployment/bremen-deploy.sh"
+    result: "exit 0"
+  - command: "git diff --cached --check && git diff --check"
+    result: "exit 0 — both staged and unstaged whitespace checks clean"
+  - command: >-
+      PYTHONTRACEMALLOC=5 .venv/bin/python -m pytest -q
+      tests/test_obs01_storage.py tests/test_obs01_jobs.py
+      tests/test_obs01_runtime.py -W always::ResourceWarning --tb=short
+    result: >-
+      37 passed; seven ResourceWarnings captured. Tracemalloc links six open
+      SQLite connections to tests/test_obs01_storage.py lines 101, 106, 117,
+      133, 151, and 396, plus one subprocess stdout wrapper at line 176.
+  - command: "GitHub PR search for repo:Eos-Dx/Bremen head:ops/lightsail-blue-green-cd"
+    result: "No pull request found; no remote CI or exact-image smoke result exists."
+  - command: >-
+      shasum -a 256 .project-memory/pr/ops-lightsail-blue-green-cd/PLAN.md;
+      git show :.project-memory/pr/ops-lightsail-blue-green-cd/PLAN.md |
+      shasum -a 256
+    result: >-
+      exit 0 — working tree and index both hash to
+      ab6b0fa7d83ca8b89b9f395755034d63b9ff6d11dce445adc7abe7bf3db3493a
+
+FILES READ:
+  - .github/workflows/ecr-publish.yml
+  - .github/workflows/quality.yml
+  - .project-memory/IMPLEMENTATION_REPORT_WORKFLOW.md
+  - .project-memory/Bremen_Project_Memory_2026-12-02/README.md
+  - .project-memory/Bremen_Project_Memory_2026-12-02/01-context/AGENT_HANDOFF.md
+  - .project-memory/Bremen_Project_Memory_2026-12-02/04-observability/OBS007_REQUIREMENTS_EN.md
+  - .project-memory/Bremen_Project_Memory_2026-12-02/04-observability/BREMEN_OBS007_ROADMAP_AMENDMENT.md
+  - .project-memory/memory_index.yml
+  - .project-memory/pr/0175-obs-01-persistent-execution-ledger/PLAN.md
+  - .project-memory/pr/0175-obs-01-persistent-execution-ledger/reviews/plan-review.yml
+  - .project-memory/pr/ops-lightsail-blue-green-cd/PLAN.md
+  - .project-memory/pr/ops-lightsail-blue-green-cd/IMPLEMENTATION_REPORT.md
+  - .project-memory/pr/ops-lightsail-blue-green-cd/evidence/operator-authorization.md
+  - .project-memory/pr/ops-lightsail-blue-green-cd/evidence/r1-technical-self-review.yml
+  - .project-memory/pr/ops-lightsail-blue-green-cd/evidence/r2-blocked-precommit-review.yml
+  - .project-memory/pr/ops-lightsail-blue-green-cd/evidence/r2-final-regression.txt
+  - .project-memory/pr/ops-lightsail-blue-green-cd/evidence/r2-initial-coverage.txt
+  - .project-memory/pr/ops-lightsail-blue-green-cd/reviews/plan-review.yml
+  - .project-memory/project_contract.yml
+  - .project-memory/review-artifact.schema.yml
+  - ROADMAP.md
+  - agents/roles/04_bremen_precommit_reviewer.md
+  - agents/plan-review.yml
+  - Dockerfile
+  - ops/deployment/README.md
+  - ops/deployment/bremen-deploy.service
+  - ops/deployment/bremen-deploy.sh
+  - ops/deployment/bremen-deploy.timer
+  - ops/deployment/config.example.json
+  - ops/deployment/controller.py
+  - ops/deployment/deployment_metrics.py
+  - ops/deployment/golden.py
+  - ops/deployment/install-host.sh
+  - ops/deployment/notify.py
+  - ops/deployment/tests/test_deployment.py
+  - src/bremen/api/http/app.py
+  - src/bremen/api/http/deployment.py
+  - src/bremen/platform/jobs/deployment.py
+  - src/bremen/platform/jobs/service.py
+  - tests/test_bremen_ecr_publish_workflow.py
+  - tests/test_obs01_storage.py
+
+FILES WRITTEN:
+  - .project-memory/pr/ops-lightsail-blue-green-cd/reviews/precommit-review.yml
+
+SNAPSHOT DELTA:
+  captured_at: "2026-12-04"
+  branch: "ops/lightsail-blue-green-cd"
+  head: "44303955666da815eb1ce4ed2bdc6840bb317267"
+  staged_paths: 26
+  unstaged_tracked_paths: 0
+  plan_sha256_worktree: "ab6b0fa7d83ca8b89b9f395755034d63b9ff6d11dce445adc7abe7bf3db3493a"
+  plan_sha256_index: "ab6b0fa7d83ca8b89b9f395755034d63b9ff6d11dce445adc7abe7bf3db3493a"
+  diff_check: "pass"
+  unrelated_untracked_paths_left_untouched:
+    - .claude/
+    - .project-memory/BREMEN_HARNESS_CHECKPOINT_2026-12-02.md
+  note: >-
+    The plan-review and this precommit-review are reviewer-owned untracked
+    artifacts. The prior blocked R2 review is preserved under evidence. All
+    implementation and evidence changes in the frozen scope are staged.
+
+PLAN COMPLIANCE:
+  verdict: warning
+  plan_path: ".project-memory/pr/ops-lightsail-blue-green-cd/PLAN.md"
+  plan_sha256: "ab6b0fa7d83ca8b89b9f395755034d63b9ff6d11dce445adc7abe7bf3db3493a"
+  plan_review: >-
+    Independent plan-review artifact is present with verdict warning and no
+    blockers; it binds the same SHA-256. Its warning records the retrospective
+    exception and pending CI/operational acceptance.
+  retrospective_exception: >-
+    The operator authorized a one-time retrospective plan-review process
+    exception for OPS-CD-01 only. The R2 implementation-before-approval
+    deviation is explicitly preserved in the plan, report, authorization, and
+    plan review. It is not backdated or erased and does not alter prospective
+    review requirements for OBS-02 through OBS-05 or later work.
+  frozen_scope: >-
+    All 26 staged paths were reconciled to the frozen scope, including the fifth
+    changed tracked test, ROADMAP amendment, implementation report, operator
+    authorization, and retained R1/R2 evidence. The staged and working-tree
+    PLAN.md bytes match.
+  B1_B4_closure:
+    B1: >-
+      CODE CLOSED: managed rollback restores Nginx, verifies public TLS upstream
+      identity before candidate stop, and reopens old admission only after
+      candidate retirement; failures preserve the journal. Tests cover order,
+      wrong-identity failure, and the supervised two-step legacy rollback.
+      OPERATIONAL ACCEPTANCE OPEN: controlled live rollback evidence is absent.
+    B2: >-
+      CODE PARTIALLY CLOSED: qualification follows managed old-slot drain and
+      the candidate remains inadmissible through readiness/golden checks; drain
+      timeout and resource-gate failures fail closed in tests. OPERATIONAL
+      ACCEPTANCE OPEN: shared-cache external-writer exclusion and local-bypass
+      checks have no host evidence, and the install lock alone does not protect
+      external writers.
+    B3: >-
+      CODE CLOSED: explicit candidate memory/CPU and host reserve are required;
+      Docker settings and actual cgroup-v2 limits are verified before golden
+      qualification, with conservative insufficient-resource tests.
+      OPERATIONAL ACCEPTANCE OPEN: no measured synthetic workload envelope or
+      live-host no-overlap evidence is available; Docker/host overhead is not
+      bounded by candidate cgroups.
+    B4: >-
+      PROCESS CLOSED FOR THIS REVIEW: the one-time exception, historical
+      deviation, exact plan SHA binding, independent plan review, frozen 26-path
+      scope, and precommit assessment of the actual staged tree are recorded.
+      The required GitHub CI/image-smoke gate remains a separate open blocker.
+    overall: >-
+      B1/B3 code criteria and B4 review-process criteria are closed; B2 is
+      partially closed pending operational cache evidence. B1-B3 live
+      operational acceptance remains open. The overall precommit verdict is
+      BLOCK because actual CI/image smoke has not run.
+  pending_merge_gate: >-
+    Successful GitHub quality and exact-image ECR smoke run for this branch.
+    Do not merge while CI-001 remains open.
+
+BREMEN CONTRACT CHECK:
+  scientific_contracts: >-
+    No model, preprocessing, H5, clinical endpoint, label, threshold, feature,
+    or scientific-runtime behavior was changed. Product lineage and clinical
+    wording remain outside the deployment scope.
+  product_and_deployment_boundary: >-
+    Runtime image delivery is separated from model-release activation. The
+    existing ECR Publish workflow is retained; GHCR and training publishing
+    remain in scope as preserved behavior. No new infrastructure or IAM scope
+    was added. Timer and acceptance defaults remain disabled; no production,
+    registry, AWS, Nginx, or Teams operation was performed in this review.
+  security: >-
+    No staged secret values were found in reviewed source. The two BLE001
+    suppressions are narrow and intentional at transaction-recovery and
+    best-effort Teams-notification boundaries.
+
+VALIDATION COMPLETENESS CHECK:
+  local_static_and_unit: >-
+    Targeted Ruff passed, deployment unittest passed (26), compileall passed,
+    both deployment shell scripts passed bash -n, and staged/unstaged diff
+    checks passed. Existing modified-file Ruff diagnostics were unchanged
+    against HEAD.
+  full_regression: >-
+    Full pytest passed with Node 22: 4588 passed, 19 skipped, 45 warnings,
+    83.49% coverage against the 80% threshold.
+  external_ci: >-
+    NOT VALIDATED: no PR or remote workflow run exists; exact published-image
+    import/start smoke remains the blocker.
+  operational_acceptance: >-
+    Separate live-host gates remain pending as listed in OPS-001. No automatic
+    deployment or production activation is authorized by the exception or this
+    review.
+
+EVIDENCE COMPLETENESS CHECK:
+  available: >-
+    Current operator authorization, exact plan hash, plan-review artifact,
+    implementation report, R1 technical self-review, preserved blocked R2
+    review, local unit and regression results, targeted Ruff results, and
+    SQLite warning trace are present or recorded.
+  missing: >-
+    Actual GitHub CI and exact ECR image smoke result, plus separate controlled
+    host operational-acceptance evidence. These are not inferred from local
+    tests.
+
+DIFF COMPLETENESS CHECK:
+  staged_paths_reviewed: "26 of 26"
+  staged_paths_accounted_for: "yes; matches frozen plan scope"
+  unstaged_tracked_changes: "none"
+  untracked_paths: >-
+    Existing .claude/ and .project-memory/BREMEN_HARNESS_CHECKPOINT_2026-12-02.md
+    were left untouched. Reviewer-owned plan-review and precommit-review
+    artifacts remain untracked and outside implementation scope.
+
+BOUNDARY CONFIRMATIONS:
+  implementation_files_edited: "no"
+  tests_edited: "no"
+  plan_or_roadmap_edited_by_reviewer: "no"
+  plan_review_artifact_edited_by_precommit_reviewer: "no"
+  only_repository_file_written: ".project-memory/pr/ops-lightsail-blue-green-cd/reviews/precommit-review.yml"
+  git_mutation_commands_run: "no"
+  registry_or_production_operations_run: "no"
+  ECR_Publish_removed: "no — retained"
+  automatic_deployment_or_production_activation_authorized: "no"
