@@ -24,6 +24,12 @@ dependencies = [
   "PyJWT>=2.0",
   "argon2-cffi>=21.0",
   "fastapi>=0.110",
+  # Compatibility: FastAPI 0.165.1 / OpenTelemetry 1.46.0.
+  # Last successful CI: 47358189304.
+  "opentelemetry-api==1.45.3",
+  "opentelemetry-sdk==1.45.3",
+  "opentelemetry-proto==1.45.3",
+  "opentelemetry-semantic-conventions==0.66b3",
   "uvicorn>=0.27",
 ]
 
