@@ -208,7 +208,7 @@ class TransactionTests(unittest.TestCase):
 
     def test_legacy_rollback_requires_second_attestation(self):
         self.old['managed']=False
-        with self.mocks(proxy_basic_health=Mock(),maintenance_probe=Mock()):
+        with self.mocks(proxy_basic_health=Mock(return_value=None),maintenance_probe=Mock()):
             with self.assertRaises(c.Blocked): c.abort(self.cfg,self.st,legacy_route_verified=True)
             self.assertEqual(self.tx['phase'],'legacy-restored')
             c.clear.assert_not_called()
@@ -313,3 +313,58 @@ class UlimitTests(unittest.TestCase):
         ):
             with self.assertRaises(c.Blocked):
                 c.nofile_args([limit])
+
+
+class NginxReloadTests(unittest.TestCase):
+    def test_maintenance_retries_until_ready(self):
+        responses = [
+            Mock(stdout=b"200"),
+            Mock(stdout=b"503"),
+        ]
+        with (
+            patch.object(c, "run", side_effect=responses) as run,
+            patch.object(c.time, "sleep"),
+        ):
+            c.maintenance_probe({"hostname": "example.com"})
+        self.assertEqual(run.call_count, 2)
+
+    def test_maintenance_timeout_fails_closed(self):
+        with (
+            patch.object(c, "run", return_value=Mock(stdout=b"200")),
+            patch.object(c.time, "monotonic", side_effect=[0, 0, 46]),
+            self.assertRaises(c.Blocked),
+        ):
+            c.maintenance_probe({"hostname": "example.com"})
+
+    def test_probe_respects_remaining_budget(self):
+        with (
+            patch.object(c.time, "monotonic",
+                         side_effect=[0, 44.5, 44.75, 45]),
+            patch.object(c.time, "sleep") as sleep,
+            patch.object(c, "run",
+                         return_value=Mock(stdout=b"200")) as run,
+            self.assertRaises(c.Blocked),
+        ):
+            c.maintenance_probe({"hostname": "example.com"})
+
+        run.assert_called_once()
+        self.assertEqual(run.call_args.kwargs["timeout"], 0.5)
+        args = run.call_args.args[0]
+        self.assertEqual(args[args.index("--max-time") + 1], "0.5")
+        sleep.assert_called_once_with(0.25)
+
+    def test_late_success_is_rejected(self):
+        with (
+            patch.object(c.time, "monotonic",
+                         side_effect=[0, 44.5, 45]),
+            patch.object(c, "run",
+                         return_value=Mock(stdout=b"503")),
+            self.assertRaises(c.Blocked),
+        ):
+            c.maintenance_probe({"hostname": "example.com"})
+
+    def test_legacy_health_retries(self):
+        check = Mock(side_effect=[c.Blocked("transient"), None])
+        with patch.object(c.time, "sleep"):
+            c.wait_legacy_probe(check, "rollback readiness")
+        self.assertEqual(check.call_count, 2)

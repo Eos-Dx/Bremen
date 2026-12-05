@@ -480,18 +480,46 @@ def qualify(cfg, tx):
     log('QUALIFIED', digest, 'catalog and release-bound golden checks passed')
 
 
+def wait_legacy_probe(check, label):
+    deadline = time.monotonic() + 45
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            check(min(10, remaining))
+        except (OSError, ValueError, Blocked):
+            pass
+        else:
+            if time.monotonic() < deadline:
+                return
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(2, remaining))
+    raise Blocked(label + ' timeout')
+
+
 def maintenance_probe(cfg):
-    p = run(['curl', '--noproxy', '*', '--silent', '--max-time', '10',
+    wait_legacy_probe(
+        lambda timeout: maintenance_probe_once(cfg, timeout),
+        'legacy maintenance readiness',
+    )
+
+
+def maintenance_probe_once(cfg, timeout=10):
+    p = run(['curl', '--noproxy', '*', '--silent', '--max-time', str(min(10, timeout)),
              '--resolve', cfg['hostname'] + ':443:127.0.0.1', '-o', '/dev/null',
-             '-w', '%{http_code}', 'https://' + cfg['hostname'] + '/health'], 'legacy maintenance probe')
+             '-w', '%{http_code}', 'https://' + cfg['hostname'] + '/health'], 'legacy maintenance probe', timeout=timeout)
     require(p.stdout == b'503', 'legacy maintenance not active')
 
 
-def proxy_basic_health(cfg):
+def proxy_basic_health(cfg, timeout=15):
     # TLS verification stays enabled; local Nginx, actual hostname/SNI.
-    p = run(['curl', '--noproxy', '*', '--silent', '--show-error', '--fail', '--max-time', '10',
+    p = run(['curl', '--noproxy', '*', '--silent', '--show-error', '--fail', '--max-time', str(min(10, timeout)),
              '--resolve', cfg['hostname'] + ':443:127.0.0.1',
-             'https://' + cfg['hostname'] + '/health'], 'proxied health', timeout=15)
+             'https://' + cfg['hostname'] + '/health'], 'proxied health', timeout=timeout)
     v = json.loads(p.stdout)
     require(v.get('status') == 'ok' and v.get('model_ready') is True, 'proxied health failed')
 
@@ -545,7 +573,10 @@ def abort(cfg, st, detail='operator abort', legacy_route_verified=False):
                     stop_candidate(tx)
                 nginx_apply(tx, original(tx))
                 require(health(old), 'legacy container unhealthy after restore')
-                proxy_basic_health(cfg)
+                wait_legacy_probe(
+                    lambda timeout: proxy_basic_health(cfg, timeout),
+                    'legacy rollback readiness',
+                )
                 tx['phase'] = 'legacy-restored'
                 save(TXN, tx)
                 # Never accept an attestation before the operator has seen the restored route.
