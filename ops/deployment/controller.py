@@ -290,12 +290,29 @@ def envmap(items):
     return dict(s.split('=', 1) for s in (items or []))
 
 
+def nofile_args(limits):
+    if not limits:
+        return []
+    require(len(limits) == 1, 'unsupported custom ulimits')
+    limit = limits[0]
+    soft = limit.get('Soft')
+    hard = limit.get('Hard')
+    require(
+        limit.get('Name') == 'nofile'
+        and type(soft) is int
+        and type(hard) is int
+        and 0 < soft <= hard,
+        'unsupported custom ulimit',
+    )
+    return ['--ulimit', f'nofile={soft}:{hard}']
+
+
 def clone_args(old, old_image, new_image, cfg, slot, uid, gid):
     """Preserve audited runtime options; fail closed on nonstandard host features."""
     h, c = old['HostConfig'], old['Config']
     require(h.get('NetworkMode') in ('bridge', 'default'), 'unsupported Docker network mode')
     require(not h.get('Privileged') and not h.get('AutoRemove') and not h.get('VolumesFrom'), 'unsupported Docker privileges')
-    require(not any(h.get(k) for k in ('Devices', 'DeviceRequests', 'CapAdd', 'CapDrop', 'SecurityOpt', 'ExtraHosts', 'Links', 'Tmpfs', 'Dns', 'DnsOptions', 'DnsSearch', 'Ulimits', 'Sysctls', 'StorageOpt', 'CpuRealtimeRuntime', 'CpuRealtimePeriod', 'CpusetCpus', 'CpusetMems', 'OomKillDisable', 'CgroupParent', 'PidMode', 'UsernsMode', 'IpcMode') if k != 'IpcMode'), 'unsupported custom Docker settings')
+    require(not any(h.get(k) for k in ('Devices', 'DeviceRequests', 'CapAdd', 'CapDrop', 'SecurityOpt', 'ExtraHosts', 'Links', 'Tmpfs', 'Dns', 'DnsOptions', 'DnsSearch', 'Sysctls', 'StorageOpt', 'CpuRealtimeRuntime', 'CpuRealtimePeriod', 'CpusetCpus', 'CpusetMems', 'OomKillDisable', 'CgroupParent', 'PidMode', 'UsernsMode', 'IpcMode') if k != 'IpcMode'), 'unsupported custom Docker settings')
     require(h.get('IpcMode') in ('', 'private', None), 'unsupported IPC mode')
     require(h.get('CgroupnsMode') in ('', 'private', None), 'unsupported cgroup namespace')
     require(not h.get('ReadonlyRootfs') and not h.get('PublishAllPorts') and not h.get('Init'), 'unsupported runtime options')
@@ -324,6 +341,7 @@ def clone_args(old, old_image, new_image, cfg, slot, uid, gid):
     for k, v in (c.get('Labels') or {}).items():
         if k != 'bremen.cd.managed' and (old_image['Config'].get('Labels') or {}).get(k) != v:
             args += ['--label', f'{k}={v}']
+    args += nofile_args(h.get('Ulimits'))
     for group in h.get('GroupAdd') or []:
         args += ['--group-add', str(group)]
     if c.get('StopSignal') and c.get('StopSignal') != old_image['Config'].get('StopSignal'):
