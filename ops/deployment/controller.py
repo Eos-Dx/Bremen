@@ -248,13 +248,30 @@ def verify_budget(name, cfg):
 
 
 def aws(cfg, *args):
-    return run(['runuser', '-u', cfg['aws_user'], '--', 'aws', *args,
-                '--region', cfg['region'], '--no-cli-pager'], 'AWS CLI', timeout=90).stdout
+    return run([
+        'env', '-i',
+        'PATH=/usr/local/bin:/usr/bin:/bin',
+        'HOME=/root',
+        'AWS_SHARED_CREDENTIALS_FILE=/etc/bremen/aws/credentials',
+        'AWS_CONFIG_FILE=/dev/null',
+        'AWS_EC2_METADATA_DISABLED=true',
+        'aws', *args,
+        '--region', cfg['region'],
+        '--no-cli-pager',
+    ], 'AWS CLI', timeout=90).stdout
 
 
 def approved(cfg):
-    result = aws(cfg, 'ecr', 'describe-images', '--repository-name', cfg['repository'],
-                 '--image-ids', 'imageTag=cd-approved', '--query', 'imageDetails[0].imageDigest', '--output', 'text')
+    registry_id = cfg['registry'].split('.', 1)[0]
+    require(re.fullmatch(r'[0-9]{12}', registry_id), 'invalid ECR registry')
+    result = aws(
+        cfg, 'ecr', 'describe-images',
+        '--registry-id', registry_id,
+        '--repository-name', cfg['repository'],
+        '--image-ids', 'imageTag=cd-approved',
+        '--query', 'imageDetails[0].imageDigest',
+        '--output', 'text',
+    )
     digest = result.decode().strip()
     require(DIGEST.fullmatch(digest), 'no CI-approved digest')
     return digest

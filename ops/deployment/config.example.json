@@ -2,7 +2,6 @@
   "region": "eu-west-2",
   "registry": "851725451903.dkr.ecr.eu-west-2.amazonaws.com",
   "repository": "in_vivo/bremen",
-  "aws_user": "ec2-user",
   "hostname": "bremen.matur.co.uk",
   "initial_container": "bremen-candidate",
   "initial_port": 8081,
