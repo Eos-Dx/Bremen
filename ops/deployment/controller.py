@@ -481,6 +481,13 @@ def qualify(cfg, tx):
 
 
 def maintenance_probe(cfg):
+    wait_until(
+        lambda: maintenance_probe_once(cfg) is None,
+        45, 'legacy maintenance readiness',
+    )
+
+
+def maintenance_probe_once(cfg):
     p = run(['curl', '--noproxy', '*', '--silent', '--max-time', '10',
              '--resolve', cfg['hostname'] + ':443:127.0.0.1', '-o', '/dev/null',
              '-w', '%{http_code}', 'https://' + cfg['hostname'] + '/health'], 'legacy maintenance probe')
@@ -545,7 +552,10 @@ def abort(cfg, st, detail='operator abort', legacy_route_verified=False):
                     stop_candidate(tx)
                 nginx_apply(tx, original(tx))
                 require(health(old), 'legacy container unhealthy after restore')
-                proxy_basic_health(cfg)
+                wait_until(
+                    lambda: proxy_basic_health(cfg) is None,
+                    45, 'legacy rollback readiness',
+                )
                 tx['phase'] = 'legacy-restored'
                 save(TXN, tx)
                 # Never accept an attestation before the operator has seen the restored route.

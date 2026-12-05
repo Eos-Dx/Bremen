@@ -313,3 +313,25 @@ class UlimitTests(unittest.TestCase):
         ):
             with self.assertRaises(c.Blocked):
                 c.nofile_args([limit])
+
+
+class NginxReloadTests(unittest.TestCase):
+    def test_maintenance_retries_until_ready(self):
+        responses = [
+            Mock(stdout=b"200"),
+            Mock(stdout=b"503"),
+        ]
+        with (
+            patch.object(c, "run", side_effect=responses) as run,
+            patch.object(c.time, "sleep"),
+        ):
+            c.maintenance_probe({"hostname": "example.com"})
+        self.assertEqual(run.call_count, 2)
+
+    def test_maintenance_timeout_fails_closed(self):
+        with (
+            patch.object(c, "run", return_value=Mock(stdout=b"200")),
+            patch.object(c.time, "monotonic", side_effect=[0, 46]),
+            self.assertRaises(c.Blocked),
+        ):
+            c.maintenance_probe({"hostname": "example.com"})
