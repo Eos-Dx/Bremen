@@ -257,3 +257,37 @@ class TransactionTests(unittest.TestCase):
         self.assertEqual(order,['stop','update','open'])
 
 if __name__=='__main__': unittest.main()
+
+
+class ECRAuthenticationTests(unittest.TestCase):
+    def test_explicit_credentials_without_role_fallback(self):
+        cfg = {"region": "eu-west-2"}
+        with patch.object(c, "run") as run:
+            c.aws(cfg, "ecr", "get-login-password")
+        args = run.call_args.args[0]
+        self.assertEqual(args[:2], ["env", "-i"])
+        self.assertIn(
+            "AWS_SHARED_CREDENTIALS_FILE=/etc/bremen/aws/credentials",
+            args,
+        )
+        self.assertIn("AWS_EC2_METADATA_DISABLED=true", args)
+        self.assertIn("AWS_CONFIG_FILE=/dev/null", args)
+        self.assertNotIn("runuser", args)
+
+    def test_approved_digest_uses_explicit_registry(self):
+        cfg = {
+            "registry": "851725451903.dkr.ecr.eu-west-2.amazonaws.com",
+            "repository": "in_vivo/bremen",
+        }
+        digest = "sha256:" + "a" * 64
+        with patch.object(c, "aws", return_value=digest.encode()) as aws:
+            self.assertEqual(c.approved(cfg), digest)
+        args = aws.call_args.args
+        self.assertEqual(args[args.index("--registry-id") + 1], "851725451903")
+        self.assertIn("imageTag=cd-approved", args)
+
+    def test_invalid_registry_fails_closed(self):
+        with patch.object(c, "aws") as aws:
+            with self.assertRaises(c.Blocked):
+                c.approved({"registry": "invalid"})
+            aws.assert_not_called()
