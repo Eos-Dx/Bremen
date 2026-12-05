@@ -291,3 +291,25 @@ class ECRAuthenticationTests(unittest.TestCase):
             with self.assertRaises(c.Blocked):
                 c.approved({"registry": "invalid"})
             aws.assert_not_called()
+
+
+class UlimitTests(unittest.TestCase):
+    def test_preserve_nofile(self):
+        self.assertEqual(
+            c.nofile_args([
+                {"Name": "nofile", "Soft": 32768, "Hard": 65536}
+            ]),
+            ["--ulimit", "nofile=32768:65536"],
+        )
+
+    def test_default_ulimits(self):
+        self.assertEqual(c.nofile_args(None), [])
+        self.assertEqual(c.nofile_args([]), [])
+
+    def test_unsupported_ulimits(self):
+        for limit in (
+            {"Name": "nproc", "Soft": 100, "Hard": 200},
+            {"Name": "nofile", "Soft": 200, "Hard": 100},
+        ):
+            with self.assertRaises(c.Blocked):
+                c.nofile_args([limit])
