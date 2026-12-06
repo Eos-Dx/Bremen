@@ -1,0 +1,13 @@
+[Unit]
+Description=Bremen CD nonblocking operational event socket
+
+[Socket]
+ListenDatagram=/run/bremen-cd-events.sock
+SocketUser=root
+SocketGroup=root
+SocketMode=0600
+RemoveOnStop=yes
+ReceiveBuffer=256K
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,21 @@
+# OPTIONAL: include this location inside the reviewed Bremen TLS server block
+# BEFORE any future deployment transaction. The portal is private by default.
+# Replace the example IP with an actual verified private operator network.
+# For Cloudflare/proxy traffic, do NOT trust a client-supplied IP header and do
+# NOT allow the Cloudflare proxy ranges as a substitute for operator access.
+# Use an independently reviewed VPN or authenticated access gateway, including
+# direct-origin bypass prevention, before enabling same-domain access.
+location ^~ /ops/cd/ {
+    allow 192.0.2.1; # documentation-only address: replace with approved network
+    deny all;
+    proxy_pass http://127.0.0.1:8765;
+    proxy_set_header Host bremen.matur.co.uk;
+    proxy_set_header Authorization $http_authorization;
+    proxy_set_header Origin $http_origin;
+    proxy_set_header Connection "close";
+    proxy_http_version 1.1;
+    proxy_read_timeout 20s;
+    client_max_body_size 2k;
+    proxy_buffering off;
+    access_log off;
+}

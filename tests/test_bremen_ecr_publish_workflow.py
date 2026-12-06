@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
-
 
 WORKFLOW = Path(".github/workflows/ecr-publish.yml")
 
@@ -29,16 +27,14 @@ def test_ecr_publication_requires_successful_ci() -> None:
     assert """
   ecr:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: publish
+    needs: build
     uses: ./.github/workflows/ecr-publish.yml
     secrets: inherit
 """ in ci
     assert "\n  build:\n    needs: test\n" in ci
-    assert """
-  publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: build
-""" in ci
+    assert "\n  publish:\n" not in ci
+    assert "ghcr.io" not in ci
+    assert "packages: write" not in ci
 
 
 def test_workflow_permissions_are_minimal_for_static_credentials() -> None:
@@ -154,3 +150,8 @@ def test_terraform_files_are_not_removed() -> None:
     base = Path("infra/terraform")
     for f in ["main.tf", "ecs.tf", "iam.tf", "s3.tf", "ecr.tf", "apprunner.tf"]:
         assert (base / f).is_file(), f"Terraform file missing: {f}"
+
+
+def test_runtime_image_has_commit_provenance() -> None:
+    text = _workflow_text()
+    assert '--label "org.opencontainers.image.revision=${IMAGE_TAG}"' in text

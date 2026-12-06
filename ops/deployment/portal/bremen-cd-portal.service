@@ -1,0 +1,25 @@
+[Unit]
+Description=Bremen CI/CD Control Room (private operator UI)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bremen-cd-ui
+Group=bremen-cd-ui
+WorkingDirectory=/opt/bremen-cd-portal
+ExecStart=/usr/bin/python3 -I /opt/bremen-cd-portal/web.py
+LoadCredential=auth_hash:/etc/bremen/cd/portal-auth.sha256
+LoadCredential=github_token:/etc/bremen/cd/portal-github-token
+Environment=PYTHONUNBUFFERED=1
+UMask=0077
+Restart=on-failure
+RestartSec=3
+MemoryMax=192M
+TasksMax=48
+PrivateTmp=true
+# NoNewPrivileges cannot be set: the exact-argv sudo bridge is required.
+# This account is not in docker, wheel or any application secrets group.
+
+[Install]
+WantedBy=multi-user.target

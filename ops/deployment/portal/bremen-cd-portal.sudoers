@@ -1,0 +1,3 @@
+# Exact argument match: no shell, arbitrary controller command or execute access.
+Defaults:bremen-cd-ui env_reset, !setenv
+bremen-cd-ui ALL=(root) NOPASSWD: NOSETENV: /usr/bin/python3 -I /opt/bremen-cd/portal_worker.py snapshot, /usr/bin/python3 -I /opt/bremen-cd/portal_worker.py registry, /usr/bin/python3 -I /opt/bremen-cd/portal_worker.py submit
