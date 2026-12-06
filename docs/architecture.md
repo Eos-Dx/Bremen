@@ -1,5 +1,7 @@
 # Bremen Architecture Baseline
 
+> **Deployment update (2026-12-05):** AWS ECR is the sole active container publication target. GHCR references below describe the historical architecture baseline. See `ops/deployment/README.md` for the current Lightsail CD contract.
+
 ## Product scope
 
 Bremen is an XRD-based ML decision-support workflow for patients referred to MRI after suspicious mammography findings (dense breast / low-efficacy mammography). Bremen processes target/control HDF5 scan containers, validates metadata, runs preprocessing/feature extraction, loads a controlled joblib model package, and returns prediction/QC/model metadata. Bremen is not a diagnostic replacement and must not claim clinical validation. See ADR-0001 for the full product identity definition.

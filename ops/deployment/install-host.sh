@@ -10,7 +10,7 @@ done
 [[ $(stat -c '%u:%a' /etc/bremen/teams-webhook) == 0:600 ]] || { echo 'Webhook must be root:0600'; exit 1; }
 [[ ! -e /opt/bremen-cd/controller.py && ! -e /etc/bremen/cd/config.json && ! -e /var/lib/bremen-cd/state.json ]] || { echo 'Existing CD installation; do not overwrite'; exit 1; }
 install -d -m 700 /opt/bremen-cd /etc/bremen/cd /var/lib/bremen-cd
-for f in controller.py notify.py golden.py deployment_metrics.py bremen-deploy.sh; do
+for f in controller.py portal_history.py notify.py golden.py deployment_metrics.py bremen-deploy.sh; do
   install -m 700 "$HERE/$f" "/opt/bremen-cd/$f"
 done
 install -m 600 "$HERE/config.example.json" /etc/bremen/cd/config.json

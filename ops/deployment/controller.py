@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
 
 import notify
+import portal_history
 
 BASE = Path('/var/lib/bremen-cd')
 CONFIG = Path('/etc/bremen/cd/config.json')
@@ -396,6 +397,10 @@ def clone_args(old, old_image, new_image, cfg, slot, uid, gid):
 def log(event, digest='', detail=''):
     print(json.dumps({'component': 'bremen-cd', 'event': event, 'digest': digest,
                       'detail': detail, 'time': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}), flush=True)
+    try:
+        portal_history.record(BASE, event, digest, detail)
+    except Exception:  # noqa: BLE001 -- observability must never change deployment outcome
+        print('Bremen CD event ledger unavailable', file=sys.stderr, flush=True)
 
 
 def announce(cfg, event, digest, detail):
@@ -404,15 +409,19 @@ def announce(cfg, event, digest, detail):
         log('TEAMS_NOTIFICATION_FAILED', digest, event)
 
 
-def prepare(cfg, st):
+def prepare(cfg, st, expected_digest=None):
     """Plan only. No candidate or shared-cache operations before quiescence."""
     require(not TXN.exists(), 'unresolved transaction; use status / abort / finalize')
     require(cfg['accept_ephemeral_history_loss'] is True, 'explicit ephemeral history acceptance required')
     require(not cfg['local_ownership_confirmed'] or cfg['enable_analytics'], 'ownership requires enabled analytics')
     digest = approved(cfg)
+    if expected_digest is not None:
+        require(digest == expected_digest, 'approved digest differs from operator selection')
     if st['active'].get('digest') == digest or digest in st.get('blocked', []):
         log('UNCHANGED_OR_QUARANTINED', digest)
         return None
+    log('APPROVAL_RESOLVED', digest)
+    log('PREFLIGHT_START', digest)
     old = st['active']
     require(health(old), 'active health not ready')
     require(inspect(old['name'])['Image'] == old['image_id'], 'active identity changed')
@@ -430,6 +439,7 @@ def prepare(cfg, st):
     tx = {'phase': 'prepared', 'old': old, 'new': new, 'nginx': str(route),
           'original': base64.b64encode(route.read_bytes()).decode(), 'models': sorted(old_models)}
     save(TXN, tx)
+    log('PREFLIGHT_OK', digest)
     log('PREPARED', digest, 'plan only; candidate starts after old quiescence')
     return tx
 
@@ -440,19 +450,23 @@ def qualify(cfg, tx):
     name, digest = new['name'], new['digest']
     resource_gate(cfg)
     require(approved(cfg) == digest, 'approval changed before pull')
+    log('PULL_START', digest)
     ref = pull(cfg, digest)
+    log('PULL_OK', digest)
     image = inspect(ref, image=True)
     old_inspect = inspect(old['name'])
     require(old_inspect['Image'] == old['image_id'] and old_inspect['State']['Running'], 'active identity changed')
     require(old_inspect['Image'] != image['Id'], 'already running approved image')
     require(not is_managed(old) or idle(old), 'old no longer drained')
     resource_gate(cfg)
+    log('RESOURCE_OK', digest)
     new['image_id'] = image['Id']
     tx['phase'] = 'qualifying'
     save(TXN, tx)
     uid = int(docker('exec', old['name'], 'id', '-u').stdout.strip())
     gid = int(docker('exec', old['name'], 'id', '-g').stdout.strip())
     args, overrides = clone_args(old_inspect, inspect(old_inspect['Image'], image=True), image, cfg, new, uid, gid)
+    log('CANDIDATE_START', digest)
     fd, env = tempfile.mkstemp(prefix='bremen-cd-env-', dir='/run')
     try:
         with os.fdopen(fd, 'w') as file:
@@ -469,6 +483,8 @@ def qualify(cfg, tx):
     require(candidate_status.get('catalog_complete') is True, 'candidate catalog incomplete')
     verify_budget(name, cfg)
     require(not is_managed(old) or idle(old), 'old no longer drained')
+    log('CANDIDATE_READY', digest)
+    log('GOLDEN_START', digest)
     golden = docker('exec', '-i', name, 'python', '-', stage='release golden smoke',
                     data=(HERE / 'golden.py').read_bytes(), timeout=cfg['golden_seconds'])
     reports = [line[len(b'GOLDEN_OK '):] for line in golden.stdout.splitlines() if line.startswith(b'GOLDEN_OK ')]
@@ -553,6 +569,7 @@ def abort(cfg, st, detail='operator abort', legacy_route_verified=False):
     tx = load(TXN)
     require(tx['phase'] != 'committed', 'committed deployment cannot be aborted; finalize or manual recovery')
     digest = tx['new']['digest']
+    log('ROLLBACK_START', digest, detail)
     try:
         old = tx['old']
         require(inspect(old['name'])['Image'] == old['image_id'], 'old identity changed')
@@ -607,8 +624,10 @@ def promote(cfg, st, legacy=False):
         require(tx['phase'] == 'prepared', 'unexpected legacy maintenance state')
         require(Path(tx['nginx']).read_bytes() == original(tx), 'proxy configuration changed')
         proxy_health(cfg, old)
+        log('DRAIN_START', new['digest'])
         mark(old['name'], True)
         wait_until(lambda: idle(old), cfg['drain_seconds'], 'old requests and executor drain')
+        log('DRAIN_OK', new['digest'])
     else:
         require(legacy and tx['phase'] == 'legacy-maintenance', 'legacy requires maintenance and human quiescence confirmation')
         require(Path(tx['nginx']).read_bytes() == route_for(original(tx), old['port'], maintenance=True), 'legacy maintenance configuration changed')
@@ -620,11 +639,13 @@ def promote(cfg, st, legacy=False):
     require(status(new)['release_fingerprints'] == tx['fingerprints'], 'candidate snapshot changed')
     tx['phase'] = 'switching'
     save(TXN, tx)
+    log('SWITCH_START', new['digest'])
     nginx_apply(tx, route_for(original(tx), old['port'], new['port']))
     wait_until(lambda: proxy_health(cfg, new) is None, 45, 'Nginx cutover validation')
     require(approved(cfg) == new['digest'], 'approval changed before commit')
     tx['phase'] = 'committed'
     save(TXN, tx)
+    log('COMMITTED', new['digest'])
     finalize(cfg, st)
 
 
@@ -632,6 +653,7 @@ def finalize(cfg, st):
     tx = load(TXN)
     require(tx['phase'] == 'committed', 'transaction has not committed')
     new, old = tx['new'], tx['old']
+    log('FINALIZE_START', new['digest'])
     require(Path(tx['nginx']).read_bytes() == route_for(original(tx), old['port'], new['port']), 'unexpected committed proxy route')
     require(inspect(new['name'])['Image'] == new['image_id'] and health(new), 'committed candidate health failed; operator recovery required')
     proxy_health(cfg, new)
@@ -667,6 +689,28 @@ def initialize(cfg):
     require(set(cfg['required_models']) <= catalog(old['port']), 'initial catalog not complete')
     save(STATE, {'active': old, 'previous': None, 'blocked': []})
     log('INITIALIZED', detail=str(path))
+
+
+def run_deployment(cfg, st, command, legacy=False, expected_digest=None):
+    """Shared managed/manual execution boundary; caller must hold controller lock."""
+    try:
+        if command in ('prepare', 'run'):
+            tx = prepare(cfg, st, expected_digest=expected_digest) if expected_digest is not None else prepare(cfg, st)
+            if tx is None or command == 'prepare':
+                return
+        promote(cfg, st, legacy)
+    except Exception as exc:  # noqa: BLE001 -- transaction recovery boundary
+        detail = str(exc) if isinstance(exc, Blocked) else type(exc).__name__
+        if TXN.exists():
+            tx = load(TXN)
+            log('DEPLOYMENT_ERROR', tx['new']['digest'], detail)
+            if tx['phase'] != 'committed':
+                abort(cfg, st, detail)
+            else:
+                announce(cfg, 'FINALIZE_FAILED', tx['new']['digest'], detail)
+        else:
+            log('DEPLOYMENT_BLOCKED', detail=detail)
+        raise Blocked(detail) from None
 
 
 def main():
@@ -729,23 +773,7 @@ def main():
             require(cfg.get('managed_acceptance_confirmed') is True, 'managed deployment acceptance required')
             require(not TXN.exists(), 'unresolved transaction; automatic deployment paused')
             require(is_managed(st['active']), 'first deployment requires manual legacy bootstrap')
-        try:
-            if a.command in ('prepare', 'run'):
-                tx = prepare(cfg, st)
-                if tx is None or a.command == 'prepare':
-                    return
-            promote(cfg, st, a.legacy_quiesced)
-        except Exception as exc:  # noqa: BLE001 -- transaction recovery boundary
-            detail = str(exc) if isinstance(exc, Blocked) else type(exc).__name__
-            if TXN.exists():
-                tx = load(TXN)
-                if tx['phase'] != 'committed':
-                    abort(cfg, st, detail)
-                else:
-                    announce(cfg, 'FINALIZE_FAILED', tx['new']['digest'], detail)
-            else:
-                log('DEPLOYMENT_BLOCKED', detail=detail)
-            raise Blocked(detail) from None
+        run_deployment(cfg, st, a.command, a.legacy_quiesced)
 
 
 if __name__ == '__main__':

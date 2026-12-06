@@ -39,6 +39,7 @@ jobs:
 
           docker build \
             --target production \
+            --label "org.opencontainers.image.revision=${IMAGE_TAG}" \
             --build-arg BREMEN_CI_GITHUB_TOKEN="${BREMEN_CI_GITHUB_TOKEN}" \
             -t "${IMAGE_URI}:${IMAGE_TAG}" \
             -t "${IMAGE_URI}:app-runner" \
