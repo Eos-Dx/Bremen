@@ -176,10 +176,10 @@ class Server(ThreadingHTTPServer):
         self.origins = {"http://127.0.0.1:8765", "http://localhost:8765"}
         self.hosts = {"127.0.0.1:8765", "localhost:8765"}
         if public_origin:
-            if public_origin != "https://bremen.matur.co.uk":
+            if public_origin not in {"https://bremen.matur.co.uk", "https://cd.matur.co.uk"}:
                 raise ValueError("unreviewed public origin")
             self.origins.add(public_origin)
-            self.hosts.add("bremen.matur.co.uk")
+            self.hosts.add(public_origin.removeprefix("https://"))
         self.slots = threading.BoundedSemaphore(8)
         self.submit_lock = threading.Lock()
         super().__init__(address, Handler)

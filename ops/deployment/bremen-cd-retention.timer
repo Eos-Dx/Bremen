@@ -1,0 +1,11 @@
+[Unit]
+Description=Reclaim obsolete Bremen runtime images when controller is idle
+
+[Timer]
+OnBootSec=10min
+OnUnitInactiveSec=15min
+AccuracySec=30s
+Unit=bremen-cd-retention.service
+
+[Install]
+WantedBy=timers.target
