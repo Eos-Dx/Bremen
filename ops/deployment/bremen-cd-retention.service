@@ -1,0 +1,12 @@
+[Unit]
+Description=Bremen safe local runtime image retention
+After=docker.service nginx.service network-online.target
+Requires=docker.service nginx.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 -I /opt/bremen-cd/retention.py --apply
+TimeoutStartSec=600
+UMask=0077
