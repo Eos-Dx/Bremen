@@ -217,7 +217,7 @@ def execute(request):
 
 def main():
     c.require(os.geteuid() == 0, "run as root")
-    os.environ["PATH"] = "/usr/local/bin:/usr/bin:/bin"
+    os.environ["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     # Only the execute process uses curl for the existing verified local TLS route.
     os.environ["CURL_CA_BUNDLE"] = CA
     argv = sys.argv[1:]
