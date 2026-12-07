@@ -81,7 +81,8 @@ def cleanup_container(name):
     c.docker("container", "rm", name)
 
 
-def isolated(image):
+def isolated(image, recovery):
+    print("ISOLATED CASE: " + ("interrupted recovery" if recovery else "precommit failure"), flush=True)
     prefix = "bremen-cd-accept-" + secrets.token_hex(6)
     with tempfile.TemporaryDirectory(prefix="bremen-accept-") as tmp, ExitStack() as stack:
         base = Path(tmp)
@@ -152,43 +153,42 @@ def isolated(image):
         st = {"active": old, "previous": None, "blocked": []}
         c.save(state, st)
         c.wait_until(lambda: c.proxy_health(cfg, old) is None, 20, "isolated old TLS identity")
-        for recovery in (False, True):
-            if recovery:
-                st["blocked"] = []
-                c.save(state, st)
-                c.docker("start", new_name)
-                c.mark(old_name, True)
-                c.wait_until(lambda: c.idle(new) and c.idle(old), 30, "isolated recovery readiness")
-            tx = {"phase": "switching", "old": old, "new": new, "nginx": str(route),
-                  "original": base64.b64encode(original).decode()}
-            c.save(txn, tx)
+        tx = {"phase": "switching", "old": old, "new": new, "nginx": str(route),
+              "original": base64.b64encode(original).decode()}
+        c.save(txn, tx)
 
-            def switch_then_fail(*_args, tx=tx):
-                c.nginx_apply(tx, c.route_for(original, old["port"], new["port"]))
-                c.wait_until(lambda: c.proxy_health(cfg, new) is None, 20, "isolated candidate TLS identity")
-                raise c.Blocked("injected isolated precommit failure")
+        def switch_then_fail(*_args, tx=tx):
+            c.nginx_apply(tx, c.route_for(original, old["port"], new["port"]))
+            c.wait_until(lambda: c.proxy_health(cfg, new) is None, 20, "isolated candidate TLS identity")
+            raise c.Blocked("injected isolated precommit failure")
 
-            if recovery:
+        if recovery:
+            try:
+                switch_then_fail()
+            except c.Blocked as exc:
+                c.require(str(exc) == "injected isolated precommit failure", "unexpected recovery setup failure")
+            c.abort(cfg, st, "isolated interrupted recovery")
+        else:
+            with patch.object(c, "promote", switch_then_fail):
                 try:
-                    switch_then_fail()
+                    c.run_deployment(cfg, st, "promote")
                 except c.Blocked as exc:
-                    c.require(str(exc) == "injected isolated precommit failure", "unexpected recovery setup failure")
-                c.abort(cfg, st, "isolated interrupted recovery")
-            else:
-                with patch.object(c, "promote", switch_then_fail):
-                    try:
-                        c.run_deployment(cfg, st, "promote")
-                    except c.Blocked as exc:
-                        c.require(str(exc) == "injected isolated precommit failure", "unexpected injected failure result")
-                    else:
-                        raise RuntimeError("expected injected failure")
-            c.require(not txn.exists() and c.load(state)["active"] == old and new["digest"] in c.load(state)["blocked"],
-                      "isolated journal/state did not recover")
-            c.require(route.read_bytes() == original and not c.status(old)["draining"] and not c.inspect(new_name)["State"]["Running"],
-                      "isolated slot/route did not recover")
-            c.proxy_health(cfg, old)
-            c.require(events[-1] == "ROLLBACK_OK", "rollback success event missing")
-            print("INTERRUPTED RECOVERY PASS" if recovery else "PRECOMMIT FAILURE ROLLBACK PASS")
+                    c.require(str(exc) == "injected isolated precommit failure", "unexpected injected failure result")
+                else:
+                    raise RuntimeError("expected injected failure")
+        c.require(not txn.exists() and c.load(state)["active"] == old and new["digest"] in c.load(state)["blocked"],
+                  "isolated journal/state did not recover")
+        c.require(route.read_bytes() == original and not c.status(old)["draining"] and not c.inspect(new_name)["State"]["Running"],
+                  "isolated slot/route did not recover")
+        c.proxy_health(cfg, old)
+        c.require(events[-1] == "ROLLBACK_OK", "rollback success event missing")
+        print("INTERRUPTED RECOVERY PASS" if recovery else "PRECOMMIT FAILURE ROLLBACK PASS")
+
+
+def run_cases(image):
+    # Each case owns a fresh topology, ports, tokens, journal and Nginx process.
+    isolated(image, False)
+    isolated(image, True)
 
 
 def main():
@@ -205,7 +205,7 @@ def main():
         saved_state = c.STATE.read_bytes()
         route = c.find_route(cfg["nginx_config"], st["active"]["port"])
         saved_route = route.read_bytes()
-        isolated(st["active"]["image_id"])
+        run_cases(st["active"]["image_id"])
         c.require(c.STATE.read_bytes() == saved_state and route.read_bytes() == saved_route and not c.TXN.exists(),
                   "production state changed during acceptance")
         c.proxy_health(cfg, st["active"])

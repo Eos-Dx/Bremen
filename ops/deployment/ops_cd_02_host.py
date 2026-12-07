@@ -112,7 +112,11 @@ def install():
             previous=secure_file(target,mode) if exists else None
             if previous==data:
                 continue
-            require(previous is None if target!=WEB/'web.py' else previous is not None and sha(previous)==PINS['web'], 'unexpected installed file: '+str(target))
+            allowed_old = (PINS['web'] if target == WEB/'web.py' else
+                           PINS['rollback_r2'] if target == ROOT/'rollback_acceptance.py' else None)
+            require(previous is None and target != WEB/'web.py' or
+                    previous is not None and allowed_old is not None and sha(previous) == allowed_old,
+                    'unexpected installed file: '+str(target))
             require(not target.parent.is_symlink(),'unexpected symlink parent')
             updates.append((target,data,mode,previous))
         applied=[]
@@ -120,7 +124,8 @@ def install():
             for target,data,mode,previous in updates:
                 target.parent.mkdir(parents=True,exist_ok=True,mode=0o755)
                 if previous is not None:
-                    backup=ROOT/'web.py.bak-ops-cd-02'
+                    backup = ROOT / ('web.py.bak-ops-cd-02' if target == WEB/'web.py'
+                                     else 'rollback_acceptance.py.bak-ops-cd-02-r2')
                     require(not backup.exists() and not backup.is_symlink(),'unexpected web backup')
                     c.atomic(backup,previous,0o600)
                 applied.append((target,mode,previous))
@@ -155,9 +160,9 @@ def install():
         print('HOST PATCH PASS; production and deployment timer unchanged',flush=True)
     # The test and retention commands each acquire the actual controller lock.
     acceptance_image=st['active']['image_id']
-    rollback=output('/usr/bin/python3','-I',str(ROOT/'rollback_acceptance.py'),timeout=480)
-    print(rollback.decode(),flush=True)
-    require(b'ISOLATED ROLLBACK ACCEPTANCE PASS' in rollback,'rollback acceptance did not complete')
+    # Verified test exits nonzero on any failed assertion; inherit stdout/stderr
+    # instead of hiding the reason behind CalledProcessError.
+    cmd('/usr/bin/python3','-I','-u',str(ROOT/'rollback_acceptance.py'),timeout=480)
     plan=output('/usr/bin/python3','-I',str(ROOT/'retention.py'),timeout=240)
     print(plan.decode(),flush=True)
     require(b'RETENTION PLAN PASS' in plan,'retention plan did not complete')
