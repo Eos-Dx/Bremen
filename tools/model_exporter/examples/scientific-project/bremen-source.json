@@ -1,0 +1,28 @@
+{
+  "schema": "bremen.scientific-source.v1",
+  "model_id": "bremen-demo-synthetic",
+  "model_version": "0.1.0",
+  "release_id": "bremen-demo-synthetic-pilot-v1",
+  "target": {
+    "python": "3.13",
+    "platform": "linux/amd64"
+  },
+  "project_dir": ".",
+  "entrypoint": "demo_science.inference:predict",
+  "smoke_entrypoint": "demo_science.inference:smoke",
+  "artifact": "artifacts/model.json",
+  "configs_dir": "configs",
+  "golden_dir": "golden_tests",
+  "environments": {
+    "main": "environments/main.requirements.txt"
+  },
+  "include": [
+    "pyproject.toml",
+    "src",
+    "artifacts",
+    "configs",
+    "golden_tests",
+    "environments",
+    "vendor"
+  ]
+}

@@ -12,6 +12,7 @@ Independent Model Releases, file-based `bremen.worker.v1`, ReleaseCache and supe
 |---|---|---|---|
 | 0175 | OBS-01 | Architecture audit and persistent SQLite request/run/attempt ledger | Durable observed history, reuse, actual spawn distinction, safe ownership/recovery, failure isolation, regression |
 | — | OPS-CD-01 | Separate Lightsail runtime Blue/Green CI/CD | Independent plan/precommit review, CI-approved digest, supervised legacy transition, measured resource/cache and managed rollback acceptance before timer activation |
+| 0180 | MLOPS-BOOTSTRAP-01 | Model Exporter source-intake bootstrap (synthetic staging pilot only) | Frozen plan and independent reviews; credential-free candidate checks; separately authorized merge, pilot-only IAM scope, OIDC probes and synthetic roundtrip |
 | 0176 | OBS-02 | OpenTelemetry HTTP/job/subprocess traceability and scientific latency | Verified context, failure boundaries and stage timings; immutable release compatibility; no fabricated inference duration |
 | 0177 | OBS-03 | Scoped CPU, RAM, I/O and temporary storage accounting | Proven attribution, measurement limits, overhead evidence |
 | 0178 | OBS-04 | Durable aggregates, Prometheus/Grafana contract and dynamic model inventory | Consistent metrics, bounded cardinality, restart/retention semantics, no patient IDs |
@@ -29,6 +30,10 @@ Operator authorized insertion after merged OBS-01 (PR0175) and before OBS-02 (PR
 - [OBS-007 requirements](.project-memory/Bremen_Project_Memory_2026-12-02/04-observability/OBS007_REQUIREMENTS_EN.md) and [five-PR amendment](.project-memory/Bremen_Project_Memory_2026-12-02/04-observability/BREMEN_OBS007_ROADMAP_AMENDMENT.md)
 - [PR0175 plan](.project-memory/pr/0175-obs-01-persistent-execution-ledger/PLAN.md) and [source audit](docs/observability/BREMEN_OBS007_ARCHITECTURE_AUDIT.md)
 - [Project contract](.project-memory/project_contract.yml), existing ADR 0019 and scientific/runtime contracts; actual implementation and independent evidence take precedence over historical assumptions.
+
+## MLOPS-BOOTSTRAP-01 — narrowly scoped sequencing exception
+
+Operator approval on 2026-12-20 inserts PR0180 after the current OPS-CD-01 and before OBS-02 for development and synthetic staging pilot only. See [.project-memory/pr/0180-model-exporter-bootstrap/PLAN.md](.project-memory/pr/0180-model-exporter-bootstrap/PLAN.md). This does not waive outstanding OPS-CD-01 acceptance, OBS-02 through OBS-05, G-DEP-1, or unresolved IR gates, and does not authorize merge, deployment or activation. The source export/intake pilot is distinct from canonical release assembly. Researcher credentials, real source intake, source-to-runtime adapter, ReleaseCache qualification, canary registration and automatic activation retain separate approvals. Main-merge/CD risk and pilot IAM/OIDC acceptance are explicit operator gates.
 
 ## Deferred work (resume after OBS-05)
 

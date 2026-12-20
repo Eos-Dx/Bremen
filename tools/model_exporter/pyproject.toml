@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bremen-model-exporter"
+version = "0.1.0"
+description = "Bremen scientific source bundle exporter and staging intake"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+bremen-exporter = "bremen_exporter.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["bremen_exporter*"]

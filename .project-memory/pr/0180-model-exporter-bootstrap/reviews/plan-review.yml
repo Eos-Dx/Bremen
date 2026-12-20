@@ -1,0 +1,342 @@
+# Plan-review artifact — PR0180 / MLOPS-BOOTSTRAP-01 Bremen Model Exporter bootstrap
+# Written by: reviewer (plan-review role). Mode: independent DELTA review of PLAN revision 4.
+# Schema: .project-memory/review-artifact.schema.yml (artifact_types.plan-review)
+# Reviewed: 2026-12-20
+# This artifact replaces the revision-3 review in this path. The R3 review is
+# preserved byte-identical at evidence/plan-review-r3.yml (verified with cmp
+# before this file was overwritten).
+
+REVIEW ARTIFACT WRITTEN: ".project-memory/pr/0180-model-exporter-bootstrap/reviews/plan-review.yml"
+
+VERDICT: warning
+# warning = revision 4 resolves the R3 plan-level conditions, and no blocker
+# remains. The coder MAY START implementation against PLAN.md SHA-256
+# 6efe31e8454834e33e816955ad5d8b0b2865a227fdb15b692681cc344fdb1056 and the frozen
+# file list. This review does NOT authorize merge, live IAM changes, any OIDC
+# dispatch or any real-data handling.
+# The binding implementation conditions D1–D9 below are stricter readings of
+# the plan within the frozen file list. They need no plan rehash. The
+# precommit reviewer must verify each one. Any change to PLAN.md invalidates
+# this hash binding and requires another delta review.
+
+EVIDENCE:
+  repository: "/Users/alexred/Projects/Python/Bremen (Eos-Dx/Bremen)"
+  head: "af1deb55265fd30e4762c1b57450ba958975f426"
+  head_equals_local_main: true
+  head_equals_origin_main_ref: true
+  head_matches_plan_statement: true
+  branch: "0180-model-exporter-bootstrap (no own commits; unchanged since R3)"
+  plan_path: ".project-memory/pr/0180-model-exporter-bootstrap/PLAN.md"
+  plan_revision: 4
+  plan_sha256: "6efe31e8454834e33e816955ad5d8b0b2865a227fdb15b692681cc344fdb1056"
+  plan_sha256_method: "shasum -a 256, computed independently by the reviewer (27420 bytes, 120 lines)"
+  previous_plan_sha256_stated: "72455d2544460c00086f5323d79c69721b9f5757f3e9317b9da10590f47db23d"
+  previous_plan_sha256_matches_r3_artifact: true
+  r3_archive: "evidence/plan-review-r3.yml is byte-identical to the pre-review reviews/plan-review.yml (cmp: no difference, 21184 bytes)"
+  operator_authorization: "evidence/operator-authorization.md present; question and reply quoted verbatim; scope and exclusions stated"
+  staged_files: "none (git diff --cached empty)"
+  untracked: ".claude/, .project-memory/BREMEN_HARNESS_CHECKPOINT_2026-12-02.md, .project-memory/pr/0180-model-exporter-bootstrap/, tools/"
+  pilot_kit_unchanged_since_r3: "true (no tools/ file newer than the R3 artifact; 24 files)"
+  reviewer_checks_run:
+    - command: "cd tools/model_exporter && python -B -m unittest discover -s tests (repo .venv)"
+      result: "Ran 15 tests, OK"
+    - command: "venv/bin/ruff (0.15.20) check --no-cache tools/model_exporter ; and check ."
+      result: "80 errors in the kit (36 E702, 32 E701, 8 F401, 4 E741); 485 repo-wide. Matches R3 and PLAN."
+    - command: ".venv/bin/ruff (0.17.2) check --no-cache tools/model_exporter ; and check ."
+      result: "16 errors in the kit (8 F401, 6 I001, 1 UP022, 1 EXE001); 2684 repo-wide. Same root pyproject.toml settings path. The finding count depends on the Ruff version (see W-R1)."
+    - command: "grep ruff pyproject.toml requirements.txt .github/workflows/*.yml"
+      result: "ruff>=0.8 is unpinned; no existing workflow runs ruff"
+    - command: "ruff --show-settings for a kit file"
+      result: "resolves to the root pyproject.toml; the kit pyproject.toml has no [tool.ruff] section"
+    - command: "web fetch of AWS IAM condition-keys page (GitHub section)"
+      result: "the fetched page lists token.actions.githubusercontent.com:ref and :job_workflow_ref as trust-policy condition keys, not available in session. This is weak corroboration from a summarized page portion, not verbatim text. Live probes stay mandatory, as the plan says."
+  not_run:
+    - "Linux amd64 candidate build / golden 24 (host is macOS; builder refuses non-Linux)"
+    - "No AWS or GitHub API calls; roles, environments and variables are taken from the plan's operator evidence"
+
+CONDITION RESOLUTION (R3):
+  C1:
+    status: resolved
+    basis: >
+      evidence/operator-authorization.md records the exact question, the verbatim
+      reply, the authorized scope (development and synthetic staging pilot, after
+      the current OPS-CD-01 and before OBS-02), and the exclusions (merge,
+      production activation, timer changes, live IAM changes, real data, registry,
+      promotion). It discloses the pre-decision creation of roles, environments,
+      variables and branch, and claims no retrospective approval. It states it is
+      a transcription, not a signature. PLAN lines 3, 13 and 118 are consistent
+      with it. This also resolves the governance-deviation recording part of R3 W11.
+  C2:
+    status: resolved at plan level, with residual wording items bound as D-conditions
+    W3: >
+      Resolved. Intake is workflow_call only with no standalone dispatch. The
+      caller must be the reviewed submit workflow at refs/heads/main, and the
+      digest is passed only from the same run's verified submit. GitHub-hosted
+      jobs process only the fixed synthetic fixture. Real intake needs a separate
+      controlled runner, identity and prefix. H5/HDF/DICOM rejection is added
+      (item 6), and the plan states the PHI-detection limitation.
+    W5: >
+      Partially resolved. (c) is fixed: bremen.scientific-source.v1 is now "a
+      pilot source-intake format present only in the imported kit".
+      (a) is not stated: TEST_REPORT.md provenance. (b) is not stated: that
+      repo-level docs are intentionally untouched. Bound as D7.
+    W7: >
+      Substantially resolved. Item 1 states that staging acceptance does not
+      establish Release Builder, inference-release, worker or ReleaseCache
+      compatibility. Stage C maps to existing contracts, "not a second runtime
+      format". Two things are not stated: that stage C may require a source-schema
+      revision, and that the README must carry the pilot label. Bound as D7.
+    W9: >
+      Resolved for the mandatory part. Every external `uses:` in either
+      OIDC-capable workflow is pinned to an independently checked 40-hex SHA,
+      with a static test, persist-credentials:false, and a local reusable
+      workflow from the same commit. Not stated: no pull_request_target, and no
+      interpolation of `inputs.*`/`github.event.*` into run scripts. Bound as D3.
+  C3:
+    status: resolved as a plan gate (not resolvable by review; live proof still pending, correctly)
+    basis: >
+      Data-free main STS probes for each role (GetCallerIdentity, expected
+      assumed-role ARN, no S3) and a non-main denial probe are now mandatory
+      before any roundtrip, with the denial layer recorded. The plan forbids
+      claiming AWS-level evidence when GitHub blocks first. It names a fallback
+      (drop `ref`, keep exact environment `sub` + `aud`, environments restricted
+      to main, admin bypass disabled), which needs separate review and operator
+      approval, and keeps the pilot blocked otherwise. It prohibits
+      repository-wide subject-template changes. Pilot-only policies must be
+      applied and read back before ANY OIDC dispatch, including probes. This
+      satisfies R3 W2's "name the fallback and the approval it needs".
+  C4:
+    status: resolved as a plan gate (open until merge time, correctly)
+    basis: >
+      The merge gate requires all of the following before merge: an authorized
+      merge window; the current runtime digest and health; the cd-approved
+      pointer; actual `systemctl is-enabled`/`is-active` output for the
+      deployment timer with recent activity; and a rollback/monitoring
+      arrangement. Unknown state or no authorization means no merge. There is
+      no CD change in this PR, and a separate gating plan is required if
+      unattended deploy is unacceptable. This is consistent with the
+      authorization doc, which excludes merge.
+
+FOCUS AREAS:
+  dedicated_synthetic_prefix: >
+    Sound. bremen/self-service/pilot-inbox/<sha256>/scientific-package.zip is
+    disjoint from bremen/self-service/inbox/ (the prefixes differ at the path
+    segment, so inbox/* cannot match pilot-inbox keys). The pilot prefix is
+    fixed, with no override, a <=1 MiB bound, size checked before download and
+    verification after, and a synthetic identity and run-scoped release_id.
+    Submit has Put with If-None-Match only; intake has Get only (Head covered by
+    GetObject); no List or Delete. Residuals:
+    - '*' in the resource ARN spans '/'. This is harmless because consumers
+      verify the digest against the key.
+    - Bucket default encryption/KMS is not named among the effective-access
+      checks (D5).
+    - The generator default is left as "pilot-only default or explicit
+      selection" (D4).
+    - The run-scoped release_id makes every run a new digest, so the gate-B
+      "identical key must not overwrite" check has no defined live method (D6).
+  full_sha_pinning: "Mandatory for OIDC-capable workflows and statically tested. CI workflow pinning is only 'preferred' — acceptable since it has no id-token or credentials."
+  data_free_oidc_probes: >
+    Sound: identity-only, ordered submit then intake, no S3 calls, and records
+    required before roundtrip. One gap: for a non-main dispatch, GitHub executes
+    the workflow YAML from the non-main ref itself, so "no checkout of non-main
+    code" does not by itself make the probe safe. D2 binds the probe branch to
+    the unmodified merged main SHA. AWS-layer negative evidence is likely
+    unobtainable because the environment branch policy denies first; the plan
+    handles this honestly (W-R2).
+  h5_rejection: >
+    Adequate as a guardrail. It is case-insensitive, covers extensions and
+    signatures (HDF5 including power-of-two user-block offsets, HDF4, DICOM
+    "DICM" at offset 128), applies at the local layout and archive-member
+    boundaries, includes externally produced archives, uses bounded reads, and
+    disclaims PHI detection. HDF5-based formats such as .nxs, .nc and MATLAB
+    v7.3 are caught by signature. Compressed or nested containers are
+    acknowledged as opaque. D8 requires the check to be independent of
+    --pilot.
+  ruff_acceptance: "Intent is correct (zero findings, no new exclusions or rule weakening), but the criterion is version-dependent and Ruff is unpinned (W-R1, D1)."
+  controlled_merge_gate: "Adequate (see C4)."
+
+BLOCKERS: []
+
+WARNINGS:
+  - id: W-R1
+    area: "Ruff acceptance reproducibility"
+    severity: medium
+    finding: >
+      "Resolve all 80 reported Ruff findings" is true only for ruff 0.15.20
+      (venv/). The repo's .venv has ruff 0.17.2, which reports a different set of
+      16 kit findings (I001, UP022 and EXE001 are absent under 0.15) and 2684
+      repo-wide. pyproject/requirements pin only ruff>=0.8. A new CI job
+      installing the latest Ruff could fail, or pass, on a different rule set
+      than the local evidence.
+    required: "D1."
+  - id: W-R2
+    area: "Negative OIDC evidence layer"
+    severity: low
+    finding: >
+      The model-submit environment's branch policy will almost certainly reject a
+      non-main job before token issuance. The IAM `ref` condition is therefore
+      verified only positively (main probes) and by policy read-back. The plan
+      correctly forbids presenting this as AWS proof. Optionally, the non-main
+      probe could add a second job without `environment:`, using the
+      non-secret role ARN, to obtain an AWS-layer denial. That denial would test
+      `sub`, not `ref`. This is not required.
+    required: "Record the denial layer exactly as the plan states; the optional no-environment variant is at the operator's discretion within the same workflow file."
+  - id: W-R3
+    area: "Evidence placement"
+    severity: low
+    finding: >
+      R3 W11 asked that sanitized bootstrap read-backs (role and trust policies,
+      Access Analyzer, environments and variables) be copied under evidence/. The
+      frozen governance list has no dedicated file; validation.txt is the only
+      fitting path.
+    required: "D9."
+  - id: W-R4
+    area: "Environment protection posture"
+    severity: info
+    finding: >
+      model-submit and model-intake still have no required reviewer and have
+      can_admins_bypass=true. This is acceptable only because both workflows are
+      synthetic-fixture-only with no data inputs. It is not acceptable for any
+      real-data path, and the plan already says so.
+
+BINDING IMPLEMENTATION CONDITIONS (verify at precommit):
+  D1: >
+    Pin an exact Ruff version in bremen-model-exporter-ci.yml (and record it).
+    `ruff check tools/model_exporter` must report zero findings under that
+    pinned version AND under the repo dev environment(s) used for local
+    evidence. Use the root pyproject configuration. Add no [tool.ruff] section,
+    per-file-ignores or noqa additions in tools/model_exporter that weaken rules;
+    any unavoidable noqa must be individually justified in
+    IMPLEMENTATION_REPORT.md.
+    Record root `ruff check .` and `pytest -q` counts with the Ruff version, both
+    for clean HEAD af1deb5 excluding untracked tools/ and for after the change.
+    The repo-wide count must not rise outside tools/.
+    Also pin the setuptools version used by build_candidate
+    (--no-build-isolation) in the CI job (carried from R3 W6, not addressed in
+    R4).
+  D2: >
+    The non-main negative probe runs only from a branch created from the merged,
+    reviewed main SHA with no workflow or code modification, and the branch SHA
+    is recorded. No non-main roundtrip mode may exist: roundtrip jobs gate on
+    github.ref == 'refs/heads/main' in addition to the environment policy.
+    Unexpected credential success is a blocking failure, and the job must not
+    proceed to any further step.
+  D3: >
+    In all three workflows: no pull_request_target; no `inputs.*`,
+    `github.event.*` or other user-controllable expression interpolated directly
+    into `run:` scripts (pass them via env and validate against the fixed choice
+    set); top-level `permissions: {}` or contents:read with job-level
+    escalation only where needed; persist-credentials:false. The static tests
+    must assert these.
+  D4: >
+    aws/prepare_roles.py must default to pilot-only policies (fail closed). Any
+    ordinary-inbox policy generation, if retained at all for the legacy
+    operator-local route, requires an explicit flag and is never used for the
+    OIDC roles. Document this in AWS_SETUP.md.
+  D5: >
+    The pre-dispatch effective-access verification (operator, gate B) also
+    checks bucket default encryption/KMS key policy and the bucket policy for
+    grants to these roles. It confirms deny or no-access results against an
+    ordinary-inbox key and a production catalog key (bremen/models/...) by
+    simulation or read-only denied calls. Documentation in AWS_SETUP.md only; no
+    live change by the coder.
+  D6: >
+    Define how gate B proves no-overwrite. Either the roundtrip performs a second
+    conditional PUT of the identical key/bytes and asserts 412
+    PreconditionFailed (no data change), or the evidence explicitly limits
+    no-overwrite proof to mocked unit tests plus the policy condition. Do not
+    claim live proof otherwise.
+  D7: >
+    TEST_REPORT.md contains only evidence produced by this PR's commands, with
+    date, platform and versions, and no imported historical report presented as
+    current validation. The README and AWS_SETUP.md label
+    bremen.scientific-source.v1 a pilot intake schema and state that stage C may
+    require a schema revision mapped to existing IR-03 builder/worker contracts.
+    IMPLEMENTATION_REPORT.md states that repo-level docs
+    (docs/model_release_package.md, architecture) are intentionally unchanged.
+  D8: >
+    H5/HDF/DICOM rejection applies to every doctor/pack/verify/unpack/receive
+    path, with or without --pilot. Signature probing uses bounded reads at fixed
+    offsets only. Tests cover upper-case extensions, renamed files with HDF5
+    signatures at offset 0 and 512, HDF4 and DICOM signatures, and a
+    hand-crafted archive that bypasses pack.
+  D9: >
+    Put the sanitized bootstrap read-backs (trust and permission policies,
+    Access Analyzer output, environment and variable listings, with no account
+    secrets or tokens) into evidence/validation.txt under a clearly separated
+    "operator bootstrap evidence" heading, attributed to the operator, before
+    precommit. Alternatively, amend the plan to add a dedicated evidence file
+    and re-run delta review.
+
+VALIDATION:
+  plan_hash_verified: true
+  r3_archive_verified: true
+  operator_authorization_present: true
+  pilot_kit_tests: "15/15 pass (unchanged kit)"
+  lint: "kit not yet ruff-clean (80 @0.15.20 / 16 @0.17.2); expected, since no implementation has started"
+  live_aws_or_github: "not checked (out of reviewer scope; no credentials used)"
+
+FILES READ:
+  - ".project-memory/pr/0180-model-exporter-bootstrap/PLAN.md (revision 4)"
+  - ".project-memory/pr/0180-model-exporter-bootstrap/evidence/plan-review-r3.yml"
+  - ".project-memory/pr/0180-model-exporter-bootstrap/evidence/operator-authorization.md"
+  - ".project-memory/pr/0180-model-exporter-bootstrap/reviews/plan-review.yml (R3, before overwrite)"
+  - ".project-memory/review-artifact.schema.yml"
+  - ".project-memory/pr/0175-obs-01-persistent-execution-ledger/reviews/plan-review.yml (delta-review precedent)"
+  - ".project-memory/project_contract.yml (hash-binding rule)"
+  - "AGENTS.md"
+  - "pyproject.toml, requirements.txt, .github/workflows/*.yml (Ruff pinning only)"
+  - "tools/model_exporter/ (file inventory, pyproject.toml)"
+
+FILES WRITTEN:
+  - ".project-memory/pr/0180-model-exporter-bootstrap/reviews/plan-review.yml"
+
+SNAPSHOT DELTA:
+  before_review: >
+    PLAN.md revision 4 (6efe31e8…); reviews/plan-review.yml = R3 artifact;
+    evidence/ holds the R3 archive and operator-authorization.md; tools/ is
+    unchanged; HEAD is af1deb5; nothing is staged.
+  after_review: "Identical except reviews/plan-review.yml replaced by this delta review."
+  plan_changes_r3_to_r4: >
+    Added: operator sequencing authorization; dedicated pilot-inbox prefix with
+    --pilot and narrowed role policies before any dispatch; workflow_call-only
+    intake with caller/ref verification; data-free main and non-main OIDC
+    probes; named ref-fallback; H5/HDF/DICOM rejection; mandatory full-SHA
+    pinning; scoped Ruff zero-finding criterion; explicit merge gate with timer
+    state; ROADMAP placement after OPS-CD-01 and before OBS-02;
+    plan-review-r3.yml and operator-authorization.md added to the governance
+    list.
+
+SCOPE CHECK:
+  in_scope: "29 implementation paths, conditional ROADMAP.md, 7 governance/evidence paths (all unchanged in kind from R3 plus the two evidence files)"
+  out_of_scope_preserved: "src/bremen, root pyproject/requirements, Dockerfile, quality.yml, ecr-publish.yml, ReleaseCache, worker protocol, catalog, scientific algorithms, thresholds, IR gates, G-DEP-1, OBS-02..OBS-05, CD settings"
+  file_list_frozen: "yes"
+  verdict: "acceptable"
+
+BREMEN CONTRACT CHECK:
+  safety_invariants_affected: "none; no prediction path, H5 reader, preprocessing, threshold or label change. The new H5 rejection is an exporter-side refusal, not a pipeline change."
+  adr_0019: "consistent; no plugin import by the Harness, no publication or activation, and staging upload is explicitly not a Model Release"
+  release_language: "research/pilot language throughout; explicitly no clinical validation or deployability claim"
+  roadmap: "operator-authorized narrow exception recorded; ROADMAP edit must leave G-DEP-1 and existing gate text byte-identical (precommit check)"
+  human_only_git_mutation: "respected"
+
+VALIDATION STRATEGY CHECK:
+  stage_a: "adequate with D1, D3, D7, D8"
+  stage_b: "adequate with D2, D5, D6; probe-before-roundtrip ordering and fail-closed fallback are correct"
+  stage_c: "correctly deferred to a separate plan"
+
+EVIDENCE COMPLETENESS CHECK:
+  operator_authorization: "present (C1)"
+  r3_review_preserved: "present, byte-identical"
+  bootstrap_aws_github_evidence: "still only in PLAN.md (D9)"
+  validation_txt: "to be produced by coder"
+  live_oidc_proof: "pending by design (stage B)"
+  merge_window_and_timer_state: "pending by design (C4)"
+
+BOUNDARY CONFIRMATIONS:
+  - "plan-review artifact not modified (other than replacement by this review): confirmed"
+  - "Only PLAN.md-approved paths changed: confirmed (no implementation has started)"
+  - "Validation commands run and recorded: confirmed (read-only: hash, cmp, unittest, ruff)"
+  - "No git mutation commands run: confirmed"
+  - "No registry push or secrets introduced: confirmed"
+  - "No implementation, commit, push, merge or deployment performed by the reviewer: confirmed"

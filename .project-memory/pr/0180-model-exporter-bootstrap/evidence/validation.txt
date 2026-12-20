@@ -1,0 +1,263 @@
+PR0180 implementation evidence — 2026-12-20 UTC
+Frozen R4 SHA-256: 6efe31e8454834e33e816955ad5d8b0b2865a227fdb15b692681cc344fdb1056
+Base commit: af1deb55265fd30e4762c1b57450ba958975f426
+Root pyproject fetched at exact base, Git blob c5a802e72f39cbb2d0c38c2cc7af24f55b4deb30.
+ROADMAP before edit Git blob 4077bccd8dc58deaadfb7a72f904d9a2ab30e4d5.
+
+IMPLEMENTER — current synthetic validation
+Linux x86_64 6.18.64, glibc 2.41, CPython 3.13.5, pip 25.1.1,
+setuptools 84.2.1, wheel 0.48.0, packaging 26.4, PyYAML 6.0.3.
+python -m unittest discover -s tests -v: Ran 30 tests in 0.211s; OK.
+ruff 0.15.20 and ruff 0.17.2: All checks passed using exact root config.
+Deterministic ZIP: 6430 bytes, 10 files, cmp success.
+sha256: 0fda6822ae98825d9dc01a1d6edb52e265d96cb6e31c21c8fa8ab1d15e2553ef
+Candidate: BUILD_CANDIDATE_SMOKE_PASSED, target_verified=true,
+production_activation=false, file_count=6, golden expected=24, pip check clean.
+Broken import: ModuleNotFoundError: No module named 'nonexistent_bremen_test_dependency'
+BROKEN_IMPORT_REJECTED_CANDIDATE_ABSENT
+Installed CLI 0.1.0; --help, init in existing directory, doctor, verify, unpack passed;
+initial init on an absent directory failed as expected; restored files matched.
+Fixture changes are whitespace only; new archive checksum is not historical one.
+Root repo checks not run here; operator baseline/after results pending.
+GitHub-hosted CI and OIDC not run. No AWS API call, no real data, no git mutation.
+
+=== operator bootstrap evidence (historical — supplied operator terminal output / R4 plan, 2026-12-20) ===
+This section is not current implementation test evidence. Sanitized summaries preserve
+actual observed scope; generated policy text is distinguished from live role readback.
+GitHub repository Eos-Dx/Bremen, viewerPermission ADMIN; token and identity secrets omitted.
+AWS account 851725451903; an existing OIDC provider:
+arn:aws:iam::851725451903:oidc-provider/token.actions.githubusercontent.com
+
+Generated original (ordinary inbox) permission JSON reviewed by operator:
+submit:
+{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:PutObject","Resource":"arn:aws:s3:::matur-misc-uk/bremen/self-service/inbox/*/scientific-package.zip","Condition":{"Null":{"s3:if-none-match":"false"}}}]}
+intake:
+{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"arn:aws:s3:::matur-misc-uk/bremen/self-service/inbox/*/scientific-package.zip"}]}
+Access Analyzer operator output: submit and intake IDENTITY_POLICY findings=[].
+Original trust findings: SUGGESTION CONFIRM_AUDIENCE_CLAIM_TYPE and WARNING
+SPECIFIC_GITHUB_REPO_AND_BRANCH_RECOMMENDED. R4 PLAN records revised trust with ref:
+only the audience suggestion remained (plan-attributed; raw revised Analyzer output
+not supplied here).
+Operator stated both roles created and policies attached; live trust readback:
+BremenModelSourceSubmit / CREATED 2026-12-20T00:17:01+00:00
+arn:aws:iam::851725451903:role/BremenModelSourceSubmit
+{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::851725451903:oidc-provider/token.actions.githubusercontent.com"},"Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com","token.actions.githubusercontent.com:sub":"repo:Eos-Dx/Bremen:environment:model-submit","token.actions.githubusercontent.com:ref":"refs/heads/main"}}}]}
+BremenModelSourceIntake / CREATED 2026-12-20T00:17:02+00:00
+arn:aws:iam::851725451903:role/BremenModelSourceIntake
+{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::851725451903:oidc-provider/token.actions.githubusercontent.com"},"Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com","token.actions.githubusercontent.com:sub":"repo:Eos-Dx/Bremen:environment:model-intake","token.actions.githubusercontent.com:ref":"refs/heads/main"}}}]}
+Actual get-role-policy output not present; do not infer live permissions from generated files.
+GitHub environments created and read back:
+model-submit id=31442304776, model-intake id=31442305363
+custom_branch_policies=true, protected_branches=false, branch policy name=main,type=branch
+can_admins_bypass=true; no required reviewer present in supplied readback.
+Environment variables read back:
+model-submit BREMEN_SOURCE_SUBMIT_ROLE_ARN=arn:aws:iam::851725451903:role/BremenModelSourceSubmit
+model-intake BREMEN_SOURCE_INTAKE_ROLE_ARN=arn:aws:iam::851725451903:role/BremenModelSourceIntake
+Historical local operator upload/receive: 6427 bytes, digest f236c078dbd38b2ba70d2bc6ca1cca0c43a088dba3f29f3f37b6645713debb2a.
+Not OIDC; no live proof of current pilot permissions or no-overwrite.
+=== end operator bootstrap evidence ===
+
+=== operator local baseline and after-validation (append actual results; pending) ===
+
+LOCAL RUN 2026-12-20T08:22:57.077007+00:00 macOS-26.5.1-arm64-arm-64bit-Mach-O
+Base=af1deb55265fd30e4762c1b57450ba958975f426
+.venv: ruff 0.17.2
+LINT ERROR '/private/var/folders/vr/20rw7mt101x04b8k3ph2dn_80000gn/T/bremen-pr0180-baseline-uov0al0b/.project-memory/Bremen_Project_Memory_2026-12-02/06-scripts/experimental/release_payload.py' is not in the subpath of '/var/folders/vr/20rw7mt101x04b8k3ph2dn_80000gn/T/bremen-pr0180-baseline-uov0al0b'
+after ruff check . findings=2668; outside exporter=2668
+LINT ERROR cannot access local variable 'before' where it is not associated with a value
+venv: ruff 0.15.20
+LINT ERROR '/private/var/folders/vr/20rw7mt101x04b8k3ph2dn_80000gn/T/bremen-pr0180-baseline-uov0al0b/.project-memory/Bremen_Project_Memory_2026-12-02/06-scripts/experimental/release_payload.py' is not in the subpath of '/var/folders/vr/20rw7mt101x04b8k3ph2dn_80000gn/T/bremen-pr0180-baseline-uov0al0b'
+after ruff check . findings=405; outside exporter=405
+LINT ERROR cannot access local variable 'before' where it is not associated with a value
+Primary Python 3.13.12; pytest 9.1.1
+Pytest baseline uses git archive, not a git worktree; any metadata-related failure must be reviewed.
+Running baseline: pytest -q (may take time)
+baseline: exit=0; 4589 passed, 19 skipped, 39 warnings in 35.80s
+Running after: pytest -q (may take time)
+after: exit=0; 4589 passed, 19 skipped, 39 warnings in 31.35s
+LOCAL VALIDATION INCOMPLETE: lint incomplete; lint incomplete; lint incomplete; lint incomplete
+=== .venv ===
+ruff 0.17.2
+BASELINE:
+459	I001   	[*] unsorted-imports
+195	RUF100 	[*] unused-noqa
+130	BLE001 	[ ] blind-except
+ 71	F401   	[*] unused-import
+ 55	PLR1711	[*] useless-return
+ 38	PLW1510	[ ] subprocess-run-without-check
+ 29	SIM117 	[-] multiple-with-statements
+ 29	F841   	[ ] unused-variable
+ 25	UP017  	[*] datetime-timezone-utc
+ 22	S110   	[ ] try-except-pass
+ 21	RUF046 	[*] unnecessary-cast-to-int
+ 20	SIM115 	[ ] open-file-with-context-handler
+ 18	C408   	[ ] unnecessary-collection-call
+ 17	UP045  	[*] non-pep604-annotation-optional
+ 16	SIM102 	[ ] collapsible-if
+ 15	UP035  	[*] deprecated-import
+ 14	TRY004 	[ ] type-check-without-type-error
+ 13	F541   	[*] f-string-missing-placeholders
+ 13	ISC004 	[ ] implicit-string-concatenation-in-collection-literal
+ 13	SIM118 	[ ] in-dict-keys
+ 12	RUF022 	[*] unsorted-dunder-all
+ 10	B018   	[ ] useless-expression
+  7	PLR0402	[*] manual-from-import
+  7	RUF059 	[ ] unused-unpacked-variable
+  6	B017   	[ ] assert-raises-exception
+  6	B023   	[ ] function-uses-loop-variable
+  6	RUF012 	[ ] mutable-class-default
+  6	FURB188	[*] slice-to-remove-prefix-or-suffix
+  6	UP012  	[*] unnecessary-encode-utf8
+  6	PIE790 	[*] unnecessary-placeholder
+  5	PIE810 	[ ] multiple-starts-ends-with
+  5	F811   	[*] redefined-while-unused
+  5	FLY002 	[ ] static-join-to-f-string
+  4	SIM114 	[*] if-with-same-arms
+  3	TRY002 	[ ] raise-vanilla-class
+  2	SIM103 	[ ] needless-bool
+  2	EXE001 	[ ] shebang-not-executable
+  2	FURB192	[ ] sorted-min-max
+  2	S112   	[ ] try-except-continue
+  2	C409   	[ ] unnecessary-literal-within-tuple-call
+  1	B008   	[ ] function-call-in-default-argument
+  1	B009   	[*] get-attr-with-constant
+  1	PLR1730	[*] if-stmt-min-max
+  1	RUF013 	[ ] implicit-optional
+  1	PERF102	[ ] incorrect-dict-iterator
+  1	G202   	[ ] logging-redundant-exc-info
+  1	PYI034 	[ ] non-self-return-type
+  1	UP024  	[*] os-error-alias
+  1	UP031  	[ ] printf-string-formatting
+  1	UP037  	[*] quoted-annotation
+  1	PYI041 	[*] redundant-numeric-union
+  1	PLW0127	[ ] self-assigning-variable
+  1	UP041  	[*] timeout-error-alias
+  1	RET501 	[*] unnecessary-return-none
+  1	TRY203 	[ ] useless-try-except
+Found 1332 errors.
+[*] 951 fixable with `--fix` (110 unsafe fixes available with `--fix --unsafe-fixes`).
+AFTER:
+917	I001   	[*] unsorted-imports
+392	RUF100 	[*] unused-noqa
+257	BLE001 	[ ] blind-except
+142	F401   	[*] unused-import
+110	PLR1711	[*] useless-return
+ 76	PLW1510	[ ] subprocess-run-without-check
+ 58	SIM117 	[-] multiple-with-statements
+ 58	F841   	[ ] unused-variable
+ 49	UP017  	[*] datetime-timezone-utc
+ 44	S110   	[ ] try-except-pass
+ 42	RUF046 	[*] unnecessary-cast-to-int
+ 40	SIM115 	[ ] open-file-with-context-handler
+ 36	C408   	[ ] unnecessary-collection-call
+ 34	UP045  	[*] non-pep604-annotation-optional
+ 32	SIM102 	[ ] collapsible-if
+ 30	UP035  	[*] deprecated-import
+ 28	TRY004 	[ ] type-check-without-type-error
+ 26	F541   	[*] f-string-missing-placeholders
+ 26	ISC004 	[ ] implicit-string-concatenation-in-collection-literal
+ 26	SIM118 	[ ] in-dict-keys
+ 24	RUF022 	[*] unsorted-dunder-all
+ 20	B023   	[ ] function-uses-loop-variable
+ 20	B018   	[ ] useless-expression
+ 14	PLR0402	[*] manual-from-import
+ 14	RUF059 	[ ] unused-unpacked-variable
+ 12	B017   	[ ] assert-raises-exception
+ 12	RUF012 	[ ] mutable-class-default
+ 12	FURB188	[*] slice-to-remove-prefix-or-suffix
+ 12	UP012  	[*] unnecessary-encode-utf8
+ 12	PIE790 	[*] unnecessary-placeholder
+ 10	PIE810 	[ ] multiple-starts-ends-with
+ 10	F811   	[*] redefined-while-unused
+ 10	FLY002 	[ ] static-join-to-f-string
+  8	SIM114 	[*] if-with-same-arms
+  6	TRY002 	[ ] raise-vanilla-class
+  4	SIM103 	[ ] needless-bool
+  4	FURB192	[ ] sorted-min-max
+  4	S112   	[ ] try-except-continue
+  4	C409   	[ ] unnecessary-literal-within-tuple-call
+  3	EXE001 	[ ] shebang-not-executable
+  2	B008   	[ ] function-call-in-default-argument
+  2	B009   	[*] get-attr-with-constant
+  2	PLR1730	[*] if-stmt-min-max
+  2	RUF013 	[ ] implicit-optional
+  2	PERF102	[ ] incorrect-dict-iterator
+  2	G202   	[ ] logging-redundant-exc-info
+  2	PYI034 	[ ] non-self-return-type
+  2	UP024  	[*] os-error-alias
+  2	UP031  	[ ] printf-string-formatting
+  2	UP037  	[*] quoted-annotation
+  2	PYI041 	[*] redundant-numeric-union
+  2	PLW0127	[ ] self-assigning-variable
+  2	UP041  	[*] timeout-error-alias
+  2	RET501 	[*] unnecessary-return-none
+  2	TRY203 	[ ] useless-try-except
+Found 2668 errors.
+[*] 1902 fixable with `--fix` (220 unsafe fixes available with `--fix --unsafe-fixes`).
+EXPORTER:
+All checks passed!
+=== venv ===
+ruff 0.15.20
+BASELINE:
+71	F401	[*] unused-import
+36	E701	[ ] multiple-statements-on-one-line-colon
+34	E401	[*] multiple-imports-on-one-line
+30	E702	[ ] multiple-statements-on-one-line-semicolon
+29	F841	[ ] unused-variable
+15	E402	[ ] module-import-not-at-top-of-file
+13	F541	[*] f-string-missing-placeholders
+ 5	E741	[ ] ambiguous-variable-name
+ 5	F811	[*] redefined-while-unused
+ 2	E731	[ ] lambda-assignment
+Found 240 errors.
+[*] 123 fixable with the `--fix` option (31 hidden fixes can be enabled with the `--unsafe-fixes` option).
+AFTER:
+142	F401	[*] unused-import
+ 66	E401	[*] multiple-imports-on-one-line
+ 58	F841	[ ] unused-variable
+ 36	E701	[ ] multiple-statements-on-one-line-colon
+ 31	E702	[ ] multiple-statements-on-one-line-semicolon
+ 26	F541	[*] f-string-missing-placeholders
+ 23	E402	[ ] module-import-not-at-top-of-file
+ 10	F811	[*] redefined-while-unused
+  9	E741	[ ] ambiguous-variable-name
+  4	E731	[ ] lambda-assignment
+Found 405 errors.
+[*] 244 fixable with the `--fix` option (62 hidden fixes can be enabled with the `--unsafe-fixes` option).
+EXPORTER:
+All checks passed!
+=== IAM READBACK ===
+{
+    "RoleName": "BremenModelSourceSubmit",
+    "PolicyName": "BremenStagingOnly",
+    "PolicyDocument": {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Action": "s3:PutObject",
+                "Resource": "arn:aws:s3:::matur-misc-uk/bremen/self-service/inbox/*/scientific-package.zip",
+                "Condition": {
+                    "Null": {
+                        "s3:if-none-match": "false"
+                    }
+                }
+            }
+        ]
+    }
+}
+{
+    "RoleName": "BremenModelSourceIntake",
+    "PolicyName": "BremenStagingOnly",
+    "PolicyDocument": {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Action": "s3:GetObject",
+                "Resource": "arn:aws:s3:::matur-misc-uk/bremen/self-service/inbox/*/scientific-package.zip"
+            }
+        ]
+    }
+}
+VALIDATION COMPLETE

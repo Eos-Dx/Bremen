@@ -1,0 +1,468 @@
+# Precommit-review artifact — PR0180 / MLOPS-BOOTSTRAP-01 Bremen Model Exporter bootstrap
+# Written by: precommit-review role (independent final review)
+# Reviewed: 2026-12-20
+# Schema: .project-memory/review-artifact.schema.yml (artifact_types.precommit-review)
+# Reviewed PLAN: SHA-256 6efe31e8454834e33e816955ad5d8b0b2865a227fdb15b692681cc344fdb1056
+# This review is implementation acceptance only. It does not authorize merge, live IAM
+# changes, OIDC dispatch, real model/patient data, registry publication or activation.
+
+REVIEW ARTIFACT WRITTEN: yes
+
+VERDICT: warning
+
+BLOCKERS: []
+# No genuine implementation blocker found. All implementation paths are within the
+# frozen PLAN scope, D1–D9 implementation conditions are satisfied, and required
+# implementation validation is present and independently reproduced where possible.
+# Remaining open items are either an unrelated local harness modification that must
+# not be staged (W-01), evidence-hygiene notes (W-02/W-03), or separately gated
+# operational/pre-merge acceptance requirements (W-04), not implementation defects.
+
+WARNINGS:
+  - id: W-01
+    area: "Working-tree scope / unrelated tracked modification"
+    severity: medium
+    finding: >-
+      The full working tree has an unrelated tracked modification to
+      agents/precommit-review.yml (model: deepseek-chat -> deepseek-flash; mtime
+      10:57, after all implementation files at 08:22 and immediately before this
+      review). This path is outside the PLAN-frozen file list. It is a local
+      review-harness configuration change, not PR0180 implementation, and no
+      implementation file is outside scope. Precedent PR0088 treated an analogous
+      out-of-scope agent-config change as a warning.
+    required_action: >-
+      Do not stage or commit agents/precommit-review.yml with PR0180. Confirm the
+      staged set contains only the frozen implementation, ROADMAP and governance
+      paths before merge.
+  - id: W-02
+    area: "D1 root Ruff evidence hygiene"
+    severity: low
+    finding: >-
+      evidence/validation.txt contains the raw counts but its helper emitted
+      macOS path-comparison LINT ERROR lines and the summary line
+      "LOCAL VALIDATION INCOMPLETE: lint incomplete". Its raw after counts
+      (2668 at Ruff 0.17.2; 405 at Ruff 0.15.20) include the unrelated untracked
+      duplicate checkout under .claude/worktrees/concurrent-hopping-lightning/
+      (+1336 at 0.17.2; +165 at 0.15.20). The clean-HEAD baseline counts
+      (1332 and 240 respectively) and normalized comparison are recorded in
+      VALIDATION and PLAN COMPLIANCE below. No regression exists.
+    required_action: >-
+      Optional evidence cleanup only: record the normalized baseline/after
+      comparison or exclude .claude/ in the helper. Not a code or implementation
+      blocker.
+  - id: W-03
+    area: "Implementation report staleness"
+    severity: low
+    finding: >-
+      IMPLEMENTATION_REPORT.md still says root baseline/after checks are pending
+      (D1 row) and that the actual inline permission read-back is not yet shown in
+      the supplied transcript (D9 row). evidence/validation.txt has since appended
+      the actual IAM READBACK and the raw root results. No code behavior depends
+      on these lines.
+    required_action: >-
+      Record as documentation hygiene; update the report only if the human wants
+      the report text to match the appended evidence. No scope expansion needed.
+  - id: W-04
+    area: "Separately gated operational and pre-merge acceptance (NOT implementation blockers)"
+    severity: info
+    finding: >-
+      The following plan gates are intentionally outside this implementation
+      verdict and must not be treated as satisfied by this review:
+      (1) live IAM inline policies read back in validation.txt are still the
+      ordinary-inbox BremenStagingOnly documents; operator must separately
+      authorize and apply the generated pilot-only policies, read back all
+      inline/attached policies and effective access (bucket policy, ownership,
+      encryption/KMS and bucket grants, ordinary-inbox and bremen/models/ catalog
+      denial/simulation) before ANY OIDC dispatch;
+      (2) data-free main STS probes for both roles and the non-main denial probe
+      have not run; the model-submit/model-intake environments still have no
+      required reviewer and can_admins_bypass=true, acceptable only for the fixed
+      synthetic fixture and not for real data;
+      (3) no GitHub-hosted CI run exists for this branch yet (branch has no
+      commits; workflows are new and workflow_dispatch requires the default
+      branch); normal CI must pass after human commit/push before merge;
+      (4) the plan's merge/CD gate is not recorded yet: authorized merge window,
+      current runtime digest/health, cd-approved pointer, actual systemd timer
+      enabled/active and recent activity, and rollback/monitoring arrangement;
+      (5) live no-overwrite proof is pending (implemented as a second identical
+      conditional PUT requiring PreconditionFailed; currently mocked/unit-tested
+      only);
+      (6) stage C (source-to-runtime adapter mapped to IR-03 contracts,
+      ReleaseCache qualification, canary and controlled activation) is not
+      implemented by design.
+    required_action: >-
+      Complete each separately authorized gate at its specified stage. Do not
+      claim live OIDC, effective-access, no-overwrite or CI proof until observed
+      and recorded.
+
+EVIDENCE:
+  reviewed_at_utc: "2026-12-20T10:58:31Z"
+  repository: "/Users/alexred/Projects/Python/Bremen (Eos-Dx/Bremen)"
+  branch: "0180-model-exporter-bootstrap"
+  base: "af1deb55265fd30e4762c1b57450ba958975f426"
+  head: "af1deb55265fd30e4762c1b57450ba958975f426"
+  head_equals_base: true
+  branch_commit_note: "No branch commits; implementation is in the working tree."
+  plan_path: ".project-memory/pr/0180-model-exporter-bootstrap/PLAN.md"
+  plan_sha256: "6efe31e8454834e33e816955ad5d8b0b2865a227fdb15b692681cc344fdb1056"
+  plan_sha256_matches_approved_r4: true
+  plan_review_path: ".project-memory/pr/0180-model-exporter-bootstrap/reviews/plan-review.yml"
+  plan_review_verdict: "warning (no blockers; D1–D9 binding conditions)"
+  plan_review_sha_bound: "6efe31e8454834e33e816955ad5d8b0b2865a227fdb15b692681cc344fdb1056"
+  r3_archive: ".project-memory/pr/0180-model-exporter-bootstrap/evidence/plan-review-r3.yml (present; sha256 7ba8a90ec5ce206f71c293a1d6aaa8dda5210df9b4e5777136e2e1afbd99a72f)"
+  operator_authorization: ".project-memory/pr/0180-model-exporter-bootstrap/evidence/operator-authorization.md present; records scope and exclusions"
+  staged_files: "none (git diff --cached --name-only empty)"
+  tracked_modified_files:
+    - "ROADMAP.md (approved conditional path; additions only)"
+    - "agents/precommit-review.yml (unrelated local harness modification; see W-01)"
+  untracked_relevant_paths: >-
+    29 approved tools/model_exporter implementation paths, 3 approved
+    .github/workflows/bremen-model-*.yml workflows, ROADMAP.md change, and the
+    PR0180 governance/evidence paths under .project-memory/pr/0180-model-exporter-bootstrap/.
+  untracked_unrelated_left_untouched:
+    - ".claude/worktrees/concurrent-hopping-lightning/"
+    - ".project-memory/BREMEN_HARNESS_CHECKPOINT_2026-12-02.md"
+
+VALIDATION:
+  - command: "git rev-parse --verify HEAD; git rev-parse --abbrev-ref HEAD; git status --short; git diff --name-only; git diff --cached --name-only; date -u +%Y-%m-%dT%H:%M:%SZ"
+    result: >-
+      HEAD af1deb55265fd30e4762c1b57450ba958975f426; branch
+      0180-model-exporter-bootstrap; staged none; tracked diff ROADMAP.md and
+      agents/precommit-review.yml; captured 2026-12-20T10:58:31Z.
+  - command: "shasum -a 256 .project-memory/pr/0180-model-exporter-bootstrap/PLAN.md"
+    result: "6efe31e8454834e33e816955ad5d8b0b2865a227fdb15b692681cc344fdb1056 (matches approved R4 hash)"
+  - command: "PYTHONPATH=tools/model_exporter python3 -m unittest discover -s tools/model_exporter/tests -v"
+    result: "exit 0 — Ran 30 tests in 0.207s, OK (independently re-run by reviewer)"
+  - command: "./venv/bin/ruff --version && ./venv/bin/ruff check --no-cache tools/model_exporter"
+    result: "ruff 0.15.20; All checks passed!; exit 0"
+  - command: "./.venv/bin/ruff --version && ./.venv/bin/ruff check --no-cache tools/model_exporter"
+    result: "ruff 0.17.2; All checks passed!; exit 0"
+  - command: "Independent normalized root Ruff comparison: git archive HEAD (af1deb5) extracted to temp vs current working tree; realpath-normalized diagnostic paths; Ruff 0.17.2 and 0.15.20"
+    result: >-
+      Ruff 0.17.2: clean HEAD 1332 diagnostics in 230 files; current raw 2668 in
+      459 files; current excluding unrelated .claude/ = 1332 in 230 files; .claude
+      duplicate checkout = 1336 in 229 files; tools/model_exporter = 0 findings;
+      excluding .claude/ and tools/model_exporter = 1332 in 230 files; differing
+      files = 0; rule-count deltas = none; no diagnostics under .github/, ROADMAP,
+      agents/, or PR0180 governance paths.
+      Ruff 0.15.20: clean HEAD 240 diagnostics in 73 files; current raw 405 in
+      140 files; excluding .claude/ = 240 in 73 files; .claude = 165 in 67 files;
+      tools/model_exporter = 0 findings; excluding both = 240 in 73 files;
+      differing files = 0; rule-count deltas = none; no non-exporter PR-path
+      diagnostics. Thus no new root findings were introduced outside
+      tools/model_exporter; raw validation.txt deltas were entirely the
+      unrelated untracked .claude worktree copy.
+  - command: "PYTHONPATH=. python3 -m pytest -q"
+    result: >-
+      exit 0 — 4589 passed, 19 skipped, 39 warnings in 32.27s (independently
+      re-run by reviewer; matches validation.txt baseline 4589/19/39 and after
+      4589/19/39 exactly).
+  - command: "Python fixture verification: compare bundle.PILOT_MEMBERS, bundle.PILOT_DESCRIPTOR_SHA, vendored wheel SHA-256/source and repository artifact scan"
+    result: >-
+      All 9 PILOT_MEMBERS hashes match the example files; descriptor hash after
+      removing release_id matches PILOT_DESCRIPTOR_SHA; vendored wheel SHA-256
+      84ae87fffbb0ca3c9178129f6f81798490fc87ba0c526d26ad2e1a026f2001b7 (1367
+      bytes) matches environments/main.requirements.txt and PILOT_MEMBERS; wheel
+      demo_feature_helper/__init__.py equals examples/demo-dependency source.
+      No H5/HDF/DICOM/joblib/ZIP or large files in proposed paths; only ignored
+      __pycache__/*.pyc under tools/model_exporter (not in git status -uall).
+  - command: "GitHub API tag-resolution check for all pinned Actions"
+    result: >-
+      actions/checkout v4.2.2 -> 11bd71901bbe5b1630ceea73d27597364c9af683 MATCH;
+      actions/setup-python v5.6.0 -> a26af69be951a213d495a4c3e4e4022e16d87065
+      MATCH; aws-actions/configure-aws-credentials v6.3.3 ->
+      789683517d297d8e6dae7a179e3ab5483a61a739 MATCH.
+  - command: "Independent deflated-ZIP signature probe against reject_clinical_signature"
+    result: >-
+      DEFLATED_SEEK_OK; HDF5 magic at offset 512 in a deflated member detected as
+      CLINICAL_FILE_SIGNATURE (bounded fixed-offset reads).
+  - command: "git diff --check"
+    result: "exit 0 — no tracked whitespace errors"
+  - command: "Not run by reviewer (host/authorization): Linux amd64 CPython 3.13 candidate build/golden-24/missing-import; live AWS/STS/OIDC; GitHub workflow runs"
+    result: >-
+      Not contradicted by reviewer. Implementer evidence in TEST_REPORT.md and
+      evidence/validation.txt records Linux 3.13.5 build
+      BUILD_CANDIDATE_SMOKE_PASSED, target_verified=true,
+      production_activation=false, golden expected=24, and broken-import
+      candidate absent. Live OIDC/roundtrip remain separately gated and unproven.
+  - command: "Read-only inspection of ROADMAP diff and unchanged runtime tree"
+    result: >-
+      ROADMAP.md diff is 5 added lines and 0 removed lines; G-DEP-1 existing text
+      byte-identical; src/, tests/, root pyproject.toml/requirements.txt,
+      Dockerfile, quality.yml, ecr-publish.yml, docs/ unchanged.
+
+FILES READ:
+  - ".project-memory/pr/0180-model-exporter-bootstrap/PLAN.md"
+  - ".project-memory/pr/0180-model-exporter-bootstrap/IMPLEMENTATION_REPORT.md"
+  - ".project-memory/pr/0180-model-exporter-bootstrap/evidence/operator-authorization.md"
+  - ".project-memory/pr/0180-model-exporter-bootstrap/evidence/plan-review-r3.yml"
+  - ".project-memory/pr/0180-model-exporter-bootstrap/evidence/validation.txt"
+  - ".project-memory/pr/0180-model-exporter-bootstrap/reviews/plan-review.yml"
+  - ".project-memory/project_contract.yml"
+  - ".project-memory/review-artifact.schema.yml"
+  - "AGENTS.md"
+  - "ROADMAP.md (full file and diff against HEAD)"
+  - "agents/precommit-review.yml (full file and diff against HEAD)"
+  - "pyproject.toml (repository root)"
+  - ".gitignore (repository root)"
+  - ".github/workflows/bremen-model-exporter-ci.yml"
+  - ".github/workflows/bremen-model-source-submit.yml"
+  - ".github/workflows/bremen-model-source-intake.yml"
+  - "tools/model_exporter/pyproject.toml"
+  - "tools/model_exporter/.gitignore"
+  - "tools/model_exporter/README.md"
+  - "tools/model_exporter/AWS_SETUP.md"
+  - "tools/model_exporter/START_HERE_RU.md"
+  - "tools/model_exporter/TEST_REPORT.md"
+  - "tools/model_exporter/bremen_exporter/__init__.py"
+  - "tools/model_exporter/bremen_exporter/__main__.py"
+  - "tools/model_exporter/bremen_exporter/builder.py"
+  - "tools/model_exporter/bremen_exporter/bundle.py"
+  - "tools/model_exporter/bremen_exporter/cli.py"
+  - "tools/model_exporter/aws/prepare_roles.py"
+  - "tools/model_exporter/tests/test_exporter.py"
+  - "tools/model_exporter/examples/bremen-current-main.reference.lock"
+  - "tools/model_exporter/examples/demo-dependency/pyproject.toml"
+  - "tools/model_exporter/examples/demo-dependency/src/demo_feature_helper/__init__.py"
+  - "tools/model_exporter/examples/scientific-project/bremen-source.json"
+  - "tools/model_exporter/examples/scientific-project/pyproject.toml"
+  - "tools/model_exporter/examples/scientific-project/artifacts/model.json"
+  - "tools/model_exporter/examples/scientific-project/configs/inference.json"
+  - "tools/model_exporter/examples/scientific-project/golden_tests/case.json"
+  - "tools/model_exporter/examples/scientific-project/environments/main.requirements.txt"
+  - "tools/model_exporter/examples/scientific-project/src/demo_science/__init__.py"
+  - "tools/model_exporter/examples/scientific-project/src/demo_science/features.py"
+  - "tools/model_exporter/examples/scientific-project/src/demo_science/inference.py"
+  - "tools/model_exporter/examples/scientific-project/vendor/demo_feature_helper-0.1.0-py3-none-any.whl (inspected as ZIP: members, source equality, SHA-256)"
+  - "docs/adr/0019-independent-inference-releases-app-runner.md"
+  - "docs/architecture.md"
+  - "docs/model_release_package.md (named in contract/PLAN; not present at base; no change possible)"
+  - ".project-memory/pr/ops-lightsail-blue-green-cd/reviews/precommit-review.yml (precedent)"
+  - ".project-memory/pr/0088-manifest-threshold-fallback/reviews/precommit-review.yml (precedent for unrelated agent config)"
+  - ".project-memory/pr/0037-inverter-operator-freshness/reviews/PRECOMMIT_REVIEW.txt (precedent)"
+
+FILES WRITTEN:
+  - ".project-memory/pr/0180-model-exporter-bootstrap/reviews/precommit-review.yml"
+
+SNAPSHOT DELTA:
+  before_review: >-
+    HEAD af1deb5 on branch 0180-model-exporter-bootstrap (no commits); staged
+    none; tracked modifications ROADMAP.md and agents/precommit-review.yml;
+    untracked PR0180 implementation/workflows/evidence plus unrelated .claude/
+    and checkpoint file; PLAN.md SHA-256 6efe31e8…; plan-review present.
+  after_review: >-
+    Identical except the required precommit-review.yml written once under
+    .project-memory/pr/0180-model-exporter-bootstrap/reviews/. No implementation,
+    PLAN.md, plan-review, ROADMAP or workflow file modified by this review.
+  unrelated_local_paths: >-
+    .claude/worktrees/concurrent-hopping-lightning/ and
+    .project-memory/BREMEN_HARNESS_CHECKPOINT_2026-12-02.md remain untracked and
+    untouched; agents/precommit-review.yml remains modified and must not be
+    staged for PR0180.
+
+PLAN COMPLIANCE:
+  verdict: >-
+    Compliant with the frozen R4 PLAN and binding conditions D1–D9; non-blocking
+    warnings exist (W-01–W-04). No implementation blocker.
+  plan_path: ".project-memory/pr/0180-model-exporter-bootstrap/PLAN.md"
+  plan_sha256: "6efe31e8454834e33e816955ad5d8b0b2865a227fdb15b692681cc344fdb1056"
+  plan_review: >-
+    Independent R4 delta review present at reviews/plan-review.yml with verdict
+    warning, zero blockers, binding conditions D1–D9 and the same PLAN hash.
+    R3 review preserved at evidence/plan-review-r3.yml.
+  frozen_scope: >-
+    All 29 implementation paths in the PLAN file list exist and were read; all 3
+    workflows exist and were read; conditional ROADMAP.md change is additions
+    only and preserves G-DEP-1/existing gate text. Governance/evidence paths are
+    present in the frozen list. No root dependency, Dockerfile, existing runtime
+    workflow, registry, worker, scientific algorithm or threshold edit.
+  conditions:
+    D1: >-
+      SATISFIED. CI pins ruff==0.15.20, setuptools==84.2.1, wheel==0.48.0,
+      packaging==26.4, PyYAML==6.0.3 in the Linux job; build_candidate uses
+      --no-build-isolation with that pinned setuptools. Root pyproject config is
+      used; no [tool.ruff], no per-file-ignores and no noqa added under
+      tools/model_exporter. Ruff 0.15.20 and 0.17.2 both report All checks passed
+      for tools/model_exporter. Reviewer-resolved normalized root comparison:
+      clean HEAD af1deb5 = 1332 diagnostics @0.17.2 and 240 @0.15.20; current
+      excluding unrelated .claude worktree and new tools/model_exporter = exactly
+      1332 and 240 with 0 differing files/rule deltas; exporter 0; no new
+      findings outside tools/model_exporter. Pytest baseline and after both
+      4589 passed, 19 skipped, 39 warnings (after independently re-run).
+    D2: >-
+      SATISFIED at implementation level. Submit workflow has non-main
+      negative-probe selectable only via oidc-probe, same model-submit env/role,
+      no checkout, no S3, port-role-session-name bounded, unexpected credential
+      success exits 1 with no later step; workflow comment and AWS_SETUP gate B
+      require an unmodified branch from the merged reviewed main SHA and record
+      of that SHA. All roundtrip jobs gate on github.ref == 'refs/heads/main' in
+      addition to environment protection. Live negative-probe branch SHA/denial
+      evidence remains separately gated operator work (W-04).
+    D3: >-
+      SATISFIED. No pull_request_target; top-level permissions {} for submit and
+      intake and contents: read for CI; job-level escalation only for id-token
+      and checkout contents where needed; all checkout actions use
+      persist-credentials: false. No ${{ }} expression appears in any run:
+      script; inputs/github values are passed via env and validated against the
+      fixed choice/regex sets. Static workflow tests pass and assert these plus
+      full 40-hex pins and no direct run interpolation. All three pinned Action
+      SHAs independently resolved via GitHub API to their tagged commits.
+    D4: >-
+      SATISFIED. aws/prepare_roles.py defaults to pilot-only and has no
+      ordinary-inbox policy mode: exact resource
+      arn:aws:s3:::matur-misc-uk/bremen/self-service/pilot-inbox/*/scientific-package.zip,
+      submit s3:PutObject with conditional s3:if-none-match="*", intake
+      s3:GetObject only; exact sub/aud/ref retained. AWS_SETUP.md documents the
+      fail-closed default and separate operator replacement gate.
+    D5: >-
+      SATISFIED in documentation. AWS_SETUP.md Gate B instructs review of bucket
+      policy, ownership, default encryption/KMS key policy, resource-based
+      grants, and simulation/denied-call checks for pilot, ordinary-inbox and
+      bremen/models/ catalog keys (read/write/delete), plus no ListBucket.
+      Live checks are operator-only and pending (W-04).
+    D6: >-
+      SATISFIED. Submit roundtrip performs the first conditional PUT, then
+      repeats the identical key/bytes and requires S3 PreconditionFailed; any
+      other result blocks intake. Mocked/unit tests cover the duplicate failure.
+      AWS_SETUP documents that live proof is pending; no live claim is made.
+    D7: >-
+      SATISFIED. TEST_REPORT.md contains only current PR command evidence with
+      date/platform/versions and no imported historical report as current
+      validation. README.md and AWS_SETUP.md label bremen.scientific-source.v1 a
+      pilot intake schema and state stage C may require schema revision mapped to
+      existing IR-03 builder/worker contracts. IMPLEMENTATION_REPORT states
+      repository-level docs are intentionally unchanged (docs/model_release_package.md
+      is absent at base; docs/architecture.md unchanged).
+    D8: >-
+      SATISFIED. Case-insensitive clinical extensions (.h5/.hdf5/.he5/.hdf/.hdf4/.dcm/.dicom)
+      and bounded fixed-offset HDF5/HDF4/DICOM signatures are enforced in
+      namecheck/collect (doctor/pack) and verify (verify/unpack/receive/submit/
+      build), with or without --pilot. Tests cover upper-case extensions, HDF5
+      signatures at 0/512/1024, HDF4, DICOM and hand-crafted archives bypassing
+      pack through verify/unpack/receive/submit. Reviewer also verified offset-512
+      detection in a deflated member.
+    D9: >-
+      SATISFIED. evidence/validation.txt has a clearly separated attributed
+      "operator bootstrap evidence" heading and appended "=== IAM READBACK ==="
+      containing actual get-role-policy JSON for both BremenStagingOnly inline
+      policies, trust read-backs, Access Analyzer summaries, environment and
+      variable read-backs, with no secrets/tokens. Note the readback still shows
+      the ordinary-inbox policies; pilot-policy replacement is separately gated
+      before any OIDC dispatch (W-04).
+  roadmap_change: >-
+    ROADMAP.md adds the MLOPS-BOOTSTRAP-01 row and a narrowly scoped exception
+    section after OPS-CD-01 and before OBS-02; no deletions; G-DEP-1 and existing
+    gate text byte-identical; no claim of completion/activation.
+  operational_acceptance_not_implementation_blockers:
+    - "Pilot-only IAM replacement, full effective-access verification and read-back (before any OIDC dispatch)"
+    - "Main STS probes for both roles and non-main denial probe with recorded run URLs/layers"
+    - "Normal GitHub CI run for the branch/push before merge (workflows new; branch uncommitted)"
+    - "Authored merge window, runtime digest/health, cd-approved pointer, systemd timer state and rollback/monitoring (before merge)"
+    - "Live synthetic roundtrip and no-overwrite/PreconditionFailed evidence (after probes and separate authorization)"
+    - "Stage C source-to-runtime adapter, ReleaseCache qualification, canary and activation (separate plan/PR)"
+
+BREMEN CONTRACT CHECK:
+  safety_invariants: >-
+    No runtime prediction, H5 reader, target/control validation, preprocessing,
+    feature schema, inference loading, threshold, joblib or result-schema code was
+    changed. Exporter-side H5/HDF/DICOM refusal is a new guardrail, not a pipeline
+    change; docs state it is not comprehensive PHI detection.
+  adr_0019: >-
+    Consistent. Staging source archive acceptance is not a Model Release; no
+    plugin import by the Harness, no publication/activation, no ReleaseCache or
+    catalog change. Stage C explicitly deferred to existing IR-03 contracts.
+  release_language: >-
+    Research/pilot/synthetic wording only; explicit "not clinically validated",
+    no deployable/clinical/diagnosis claim; START_HERE_RU and README label the
+    fixture synthetic.
+  system_of_record_and_api: >-
+    Matador system of record unchanged; no API contract/platform code changed; no
+    local machine paths introduced into platform API contracts.
+  human_gates: >-
+    Human-only git mutation respected; reviewer ran no add/commit/push/merge/
+    restore/checkout; no live AWS/IAM/OIDC/registry/deploy operation run.
+  security: >-
+    No secrets, patient data, credentials, registry credentials, large H5 or
+    uncontrolled joblib present. Only the PLAN-approved 1367-byte synthetic
+    vendored dependency wheel (hash and source verified) is present. Workflows
+    separate submit/intake roles, restrict intake to the reviewed submit workflow
+    on main, use fixed synthetic prefix, digest validation, conditional put and
+    no artifact upload. CI is credential-free with no id-token/AWS permissions.
+
+VALIDATION COMPLETENESS CHECK:
+  implementation_validation: >-
+    Complete for stage A: 30/30 exporter unit/workflow tests independently pass;
+    Ruff 0.15.20 and 0.17.2 independently clean on tools/model_exporter; noqa/
+    config exclusions absent; root Ruff and pytest comparison resolved with no
+    regression; fixture hashes/wheel source verified; Action pins independently
+    verified; clinical-file rejection paths and tests reviewed; git diff --check
+    clean.
+  recorded_implementer_evidence: >-
+    Linux amd64 CPython 3.13.5 candidate build (golden 24, pip check clean),
+    missing-import candidate absence, CLI install/help/init/doctor/pack/verify/
+    unpack, deterministic 6430-byte ZIP and isolated test results are recorded in
+    TEST_REPORT.md and evidence/validation.txt; reviewer host is macOS so the
+    Linux build was not re-executed by this review.
+  missing_or_deferred_validation: >-
+    No GitHub-hosted CI run; no live assuming-role STS probes; no non-main denial
+    run; no pilot IAM replacement/readback/effective-access simulation; no live
+    roundtrip or no-overwrite proof; no merge/CD timer-window evidence. These are
+    explicitly gated by the PLAN (pre-dispatch/pre-roundtrip/pre-merge) and are
+    not claimed as passed; they are not implementation defects.
+  evidence_helper_note: >-
+    validation.txt's legacy lint helper printed macOS path LINT ERROR lines and
+    "LOCAL VALIDATION INCOMPLETE", but the raw baseline/after counts and pytest
+    runs are present, and the reviewer reproduced the normalized comparison with
+    exit-clean Ruff on the exporter and zero delta outside exporter.
+
+EVIDENCE COMPLETENESS CHECK:
+  available:
+    - "R4 PLAN hash matched 6efe31e8…; plan-review binds same hash with D1–D9"
+    - "Operator sequencing authorization present with scope and exclusions"
+    - "R3 plan review archived; IMPLEMENTATION_REPORT and current TEST_REPORT present"
+    - "validation.txt holds sanitized operator bootstrap evidence, trust read-backs, Access Analyzer summary, env/variable read-backs and appended actual IAM inline policy read-backs"
+    - "Independent reviewer commands: 30/30 tests, dual Ruff zero, normalized root Ruff baseline/after delta 0, pytest 4589/19/39, fixture/wheel hashes, Action tag resolution, diff check"
+  missing:
+    - "Actual GitHub CI run for the branch (pre-merge gate)"
+    - "Main STS probe identities and non-main denial run evidence (gate B)"
+    - "Pilot-only inline policy replacement/read-back and full effective-access simulation evidence (gate B)"
+    - "Live roundtrip duplicate conditional PUT PreconditionFailed run record (gate B)"
+    - "Merge window, runtime digest/health, cd-approved pointer, systemd timer state and rollback/monitoring record (merge gate)"
+  attribution: >-
+    Implementer/operator evidence is recorded under evidence/; reviewer commands
+    were actually executed in this review and are recorded in VALIDATION. No
+    live AWS/GitHub operation was inferred from narrative.
+
+DIFF COMPLETENESS CHECK:
+  proposed_implementation_paths: "29 of 29 frozen implementation paths present and read"
+  workflows: "3 of 3 new workflows present and read; all pinned to full 40-hex commit SHAs"
+  tracked_changes:
+    - "ROADMAP.md: approved conditional path; 5 additions, 0 deletions; G-DEP-1 unchanged"
+    - "agents/precommit-review.yml: unrelated local tracked modification outside approved scope; see W-01; must not be staged"
+  governance_paths: >-
+    PLAN.md, IMPLEMENTATION_REPORT.md, reviews/plan-review.yml,
+    evidence/operator-authorization.md, evidence/plan-review-r3.yml,
+    evidence/validation.txt present; this review adds reviews/precommit-review.yml.
+  binary_fixture: >-
+    examples/scientific-project/vendor/demo_feature_helper-0.1.0-py3-none-any.whl
+    (1367 bytes) inspected via ZIP: hash matches requirement and PILOT_MEMBERS;
+    source identical to examples/demo-dependency; explicitly approved synthetic
+    fixture.
+  unscoped_or_generated:
+    - "No staged files; .claude/ and checkpoint file untracked and untouched"
+    - "No generated ZIP, H5/HDF/DICOM, joblib, IAM JSON or large artifact in proposed paths"
+    - "tools/model_exporter/**/__pycache__/*.pyc are local ignored files, not in git status -uall"
+  all_changed_files_read: "yes (implementation, workflows, docs, tests, fixtures, governance; binary wheel inspected)"
+  completeness: "complete for the proposed PR scope; W-01 agents config is the only out-of-scope tracked modification"
+
+BOUNDARY CONFIRMATIONS:
+  implementation_followed_approved_plan: "confirmed (D1–D9 verified; all implementation in frozen scope; no runtime/Docker/CD/registry/scientific change)"
+  review_artifact_written: "confirmed — only .project-memory/pr/0180-model-exporter-bootstrap/reviews/precommit-review.yml written by this review"
+  plan_md_not_modified: "confirmed — SHA-256 remains 6efe31e8454834e33e816955ad5d8b0b2865a227fdb15b692681cc344fdb1056"
+  plan_review_artifact_not_modified: "confirmed — read only; R3 archive and R4 plan-review intact"
+  only_plan_approved_paths_changed: "not confirmed for the complete working tree — all implementation/ROADMAP/governance changes are approved, but agents/precommit-review.yml is an unrelated tracked local modification outside scope and must not be staged (W-01)"
+  validation_commands_run_and_recorded: "confirmed — implementation tests/lint/root comparisons/pytest/fixture/action-pin/diff checks recorded in VALIDATION"
+  no_git_mutation_commands_run: "confirmed — only read-only git status/rev-parse/diff/archive inspection; no add/commit/push/merge/restore/checkout"
+  no_registry_push_or_secrets_introduced: "confirmed — no registry operation, credentials, patient data or secrets"
+  no_live_iam_oidc_workflow_dispatch_or_deploy: "confirmed — none performed; separately gated"
+  unrelated_untracked_paths_untouched: "confirmed — .claude/ and .project-memory/BREMEN_HARNESS_CHECKPOINT_2026-12-02.md left unmodified"
