@@ -1,0 +1,107 @@
+name: Bremen source pilot intake (called only)
+on:
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        required: true
+      source_sha256:
+        type: string
+        required: false
+        default: ''
+permissions: {}
+jobs:
+  validate-request:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Reject non-approved callers and malformed inputs before credentials
+        env:
+          CALLER_REF: ${{ github.workflow_ref }}
+          EVENT_NAME: ${{ github.event_name }}
+          MODE: ${{ inputs.mode }}
+          SOURCE_SHA: ${{ inputs.source_sha256 }}
+        run: |
+          set -euo pipefail
+          test "$CALLER_REF" = 'Eos-Dx/Bremen/.github/workflows/bremen-model-source-submit.yml@refs/heads/main'
+          test "$GITHUB_REPOSITORY" = 'Eos-Dx/Bremen'
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$EVENT_NAME" = 'workflow_dispatch'
+          case "$MODE" in
+            oidc-probe) test -z "$SOURCE_SHA" ;;
+            synthetic-roundtrip) [[ "$SOURCE_SHA" =~ ^[0-9a-f]{64}$ ]] ;;
+            *) exit 1 ;;
+          esac
+  probe:
+    if: inputs.mode == 'oidc-probe' && github.ref == 'refs/heads/main' && needs.validate-request.result == 'success'
+    needs: validate-request
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: model-intake
+    permissions:
+      id-token: write
+    steps:
+      - name: Validate fixed role ARN
+        env:
+          ROLE_ARN: ${{ vars.BREMEN_SOURCE_INTAKE_ROLE_ARN }}
+        run: test "$ROLE_ARN" = 'arn:aws:iam::851725451903:role/BremenModelSourceIntake'
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.BREMEN_SOURCE_INTAKE_ROLE_ARN }}
+          aws-region: eu-west-2
+          allowed-account-ids: '851725451903'
+          role-session-name: bremen-intake-probe-${{ github.run_id }}-${{ github.run_attempt }}
+          unset-current-credentials: true
+      - name: Verify intake STS identity (no S3)
+        run: |
+          set -euo pipefail
+          arn="$(aws sts get-caller-identity --query Arn --output text --no-cli-pager)"
+          expected="arn:aws:sts::851725451903:assumed-role/BremenModelSourceIntake/bremen-intake-probe-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          test "$arn" = "$expected"
+          printf 'OIDC_INTAKE_PROBE_OK: %s\n' "$arn" >> "$GITHUB_STEP_SUMMARY"
+  roundtrip:
+    if: inputs.mode == 'synthetic-roundtrip' && github.ref == 'refs/heads/main' && needs.validate-request.result == 'success'
+    needs: validate-request
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: model-intake
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13'
+      - name: Validate fixed role ARN
+        env:
+          ROLE_ARN: ${{ vars.BREMEN_SOURCE_INTAKE_ROLE_ARN }}
+        run: test "$ROLE_ARN" = 'arn:aws:iam::851725451903:role/BremenModelSourceIntake'
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.BREMEN_SOURCE_INTAKE_ROLE_ARN }}
+          aws-region: eu-west-2
+          allowed-account-ids: '851725451903'
+          role-session-name: bremen-intake-${{ github.run_id }}-${{ github.run_attempt }}
+          unset-current-credentials: true
+      - name: Verify intake STS identity
+        run: |
+          set -euo pipefail
+          arn="$(aws sts get-caller-identity --query Arn --output text --no-cli-pager)"
+          expected="arn:aws:sts::851725451903:assumed-role/BremenModelSourceIntake/bremen-intake-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          test "$arn" = "$expected"
+          printf 'Intake role: %s\n' "$arn" >> "$GITHUB_STEP_SUMMARY"
+      - name: Receive, verify and unpack only the reviewed synthetic fixture
+        working-directory: tools/model_exporter
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{64}$ ]]
+          python -m bremen_exporter receive --pilot "$SOURCE_SHA" "$RUNNER_TEMP/scientific-package.zip"
+          python -m bremen_exporter verify --pilot "$RUNNER_TEMP/scientific-package.zip" --sha256 "$SOURCE_SHA"
+          python -m bremen_exporter unpack --pilot "$RUNNER_TEMP/scientific-package.zip" "$RUNNER_TEMP/restored" --sha256 "$SOURCE_SHA"
+          printf 'SYNTHETIC_ROUNDTRIP_VERIFIED: %s\n' "$SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
