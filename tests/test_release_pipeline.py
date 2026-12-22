@@ -18,6 +18,7 @@ import json
 import re
 import shutil
 import zipfile
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -163,12 +164,12 @@ def test_closure_blocks_on_empty_mirror(tmp_path):
 # ---------------------------------------------------------------------------
 
 SPEC = {
-    "A": dict(name="xrd-synthetic-generic-a", version="3", n=32, seed=11, threshold=0.45,
-              status="RESEARCH_REFERENCE_ONLY", sci="SCIENTIFIC_HYPOTHESIS_NOT_SUPPORTED",
-              loader="joblib", path="frozen/model.joblib", source="binding"),
-    "B": dict(name="xrd-synthetic-generic-b", version="1", n=16, seed=23, threshold=0.52,
-              status="ENGINEERING_TEST_ONLY", sci="NOT_A_SCIENTIFIC_EXPERIMENT",
-              loader="mlflow.sklearn", path="model.pkl", source="mlflow"),
+    "A": {"name": "xrd-synthetic-generic-a", "version": "3", "n": 32, "seed": 11, "threshold": 0.45,
+          "status": "RESEARCH_REFERENCE_ONLY", "sci": "SCIENTIFIC_HYPOTHESIS_NOT_SUPPORTED",
+          "loader": "joblib", "path": "frozen/model.joblib", "source": "binding"},
+    "B": {"name": "xrd-synthetic-generic-b", "version": "1", "n": 16, "seed": 23, "threshold": 0.52,
+          "status": "ENGINEERING_TEST_ONLY", "sci": "NOT_A_SCIENTIFIC_EXPERIMENT",
+          "loader": "mlflow.sklearn", "path": "model.pkl", "source": "mlflow"},
 }
 
 
@@ -516,16 +517,42 @@ def _fake_downstream(ctx: RunContext) -> None:
         ctx.write_stage_report(stage, {"model_uri": ctx.model_uri, **extra})
 
 
-def test_publish_deploy_rollback_restore(pipeline):
+def test_publish_deploy_rollback_restore(pipeline, monkeypatch):
     runs = {k: _run_model(pipeline, k, []) for k in ("A", "B")}
     receipts = {}
+    published, deployed = [], []
+    real_publish, real_deploy = deploy.publish_stage, deploy.deploy_stage
+
+    def spy_publish(ctx):
+        published.append(ctx.model_uri)
+        return real_publish(ctx)
+
+    def spy_deploy(ctx, **kwargs):
+        deployed.append((ctx.model_uri, kwargs.get("authorization")))
+        return real_deploy(ctx, **kwargs)
+
+    monkeypatch.setattr(deploy, "publish_stage", spy_publish)
+    monkeypatch.setattr(deploy, "deploy_stage", spy_deploy)
+    expected_deploys = []
     for key, run in runs.items():
         ctx = run["ctx"]
         _fake_downstream(ctx)
-        assert cli.run_stage(ctx, "publish", lambda: deploy.publish_stage(ctx)) == 0
-        assert cli.run_stage(ctx, "publish", lambda: deploy.publish_stage(ctx)) == 0  # idempotent skip
-        assert cli.run_stage(ctx, "deploy", lambda: deploy.deploy_stage(ctx, authorization=_authz(ctx))) == 0
+        # Stage callables bind this iteration's values explicitly (no late-
+        # binding closure over the loop variable).
+        assert cli.run_stage(ctx, "publish", partial(deploy.publish_stage, ctx)) == 0
+        assert cli.run_stage(ctx, "publish", partial(deploy.publish_stage, ctx)) == 0  # idempotent skip
+        authorization = _authz(ctx)
+        expected_deploys.append((ctx.model_uri, authorization))
+        assert cli.run_stage(
+            ctx, "deploy", partial(deploy.deploy_stage, ctx, authorization=authorization),
+        ) == 0
         receipts[key] = ctx.load_stage_report("deploy")["results"]["receipt_sha256"]
+    # Regression guard: each model's stages received that model's own context
+    # and authorization (publish runs once per model; the repeat is skipped).
+    assert published == [runs[k]["ctx"].model_uri for k in ("A", "B")]
+    assert deployed == expected_deploys
+    deployed.clear()
+    assert receipts["A"] != receipts["B"]
     root = pipeline["tmp"] / "deploy" / "research-staging"
     catalog = read_json(root / "catalog.json")
     assert sorted(m["model_id"] for m in catalog["models"]) == sorted(s["name"] for s in SPEC.values())
@@ -636,20 +663,31 @@ def test_source_not_attested_caveat_propagates(pipeline):
         validate_toc(toc)
 
 
-def test_deploy_requires_matching_owner_authorization(pipeline):
+def test_deploy_requires_matching_owner_authorization(pipeline, monkeypatch):
     run = _run_model(pipeline, "B", [])
     ctx = run["ctx"]
     _fake_downstream(ctx)
-    assert cli.run_stage(ctx, "publish", lambda: deploy.publish_stage(ctx)) == 0
+    assert cli.run_stage(ctx, "publish", partial(deploy.publish_stage, ctx)) == 0
     deploy_root = pipeline["tmp"] / "deploy"
     bad = [None, _authz(ctx, manifest_sha256="0" * 64), _authz(ctx, environment="production"),
            _authz(ctx, model_uri="models:/other/1"), _authz(ctx, issuer=""),
            _authz(ctx, statement_sha256="1" * 64), _authz(ctx, schema="x")]
+    seen = []
+    real_deploy = deploy.deploy_stage
+
+    def spy_deploy(ctx, **kwargs):
+        seen.append(kwargs.get("authorization"))
+        return real_deploy(ctx, **kwargs)
+
+    monkeypatch.setattr(deploy, "deploy_stage", spy_deploy)
     for record in bad:
-        assert cli.run_stage(ctx, "deploy", lambda: deploy.deploy_stage(ctx, authorization=record)) == 2
+        stage = partial(deploy.deploy_stage, ctx, authorization=record)
+        assert cli.run_stage(ctx, "deploy", stage) == 2
         report = ctx.load_stage_report("deploy", require_success=False)
         assert report["reason_code"] == "DEPLOYMENT_NOT_AUTHORIZED"
         assert not deploy_root.exists()  # nothing written under deploy/
+    # Regression guard: every bad record was the one actually evaluated.
+    assert seen == bad
     events = [json.loads(x) for x in (pipeline["tmp"] / "ev" / ctx.run_id / "events.jsonl").read_text().splitlines()]
     assert events[-1]["event"] == "blocked" and events[-1]["reason_code"] == "DEPLOYMENT_NOT_AUTHORIZED"
     assert read_json(pipeline["tmp"] / "ev" / ctx.run_id / "PIPELINE_RUN.json")["outcome"] == "BLOCKED"
@@ -705,10 +743,24 @@ def test_resolve_request_pinning(pipeline, monkeypatch):
         ({"expect_pipeline_commit": "b" * 40}, "REQUEST_PIPELINE_COMMIT_MISMATCH"),
         ({"expect_toc_sha256": "XYZ"}, "INPUT_REQUEST_INVALID"),
     ]
+    seen = []
+    real_resolve = resolve.resolve_stage
+
+    def spy_resolve(ctx, **kwargs):
+        seen.append((ctx.run_id, kwargs))
+        return real_resolve(ctx, **kwargs)
+
+    monkeypatch.setattr(resolve, "resolve_stage", spy_resolve)
     for i, (kwargs, code) in enumerate(cases):
         ctx = _ctx(f"run-pin-{i}", uri)
-        assert cli.run_stage(ctx, "resolve", lambda: resolve.resolve_stage(ctx, model_uri=uri, **kwargs)) == 2
+        stage = partial(resolve.resolve_stage, ctx, model_uri=uri, **kwargs)
+        assert cli.run_stage(ctx, "resolve", stage) == 2
         assert ctx.load_stage_report("resolve", require_success=False)["reason_code"] == code
+    # Regression guard: each pinning case reached resolve with its own run
+    # context and its own expectation (no late binding across iterations).
+    assert seen == [
+        (f"run-pin-{i}", {"model_uri": uri, **kwargs}) for i, (kwargs, _) in enumerate(cases)
+    ]
     ctx = _ctx("run-pin-ok", uri)
     ctx.request_id = "req-0001"
     assert cli.run_stage(ctx, "resolve", lambda: resolve.resolve_stage(

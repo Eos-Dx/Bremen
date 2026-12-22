@@ -145,7 +145,7 @@ def file_sha256(path: str) -> str:
         with open(path, "rb") as stream:
             for chunk in iter(lambda: stream.read(65536), b""):
                 digest.update(chunk)
-    except Exception:
+    except (OSError, ValueError):
         raise PluginReleaseError("release_file_unreadable") from None
     return digest.hexdigest()
 

@@ -178,9 +178,11 @@ class _Validator:
             matches = sum(1 for sub in schema["oneOf"] if not self.errors(value, sub, at))
             if matches != 1:
                 out.append(f"{at}: must match exactly one alternative (matched {matches})")
-        if "if" in schema and not self.errors(value, schema["if"], at):
-            if "then" in schema:
-                out += self.errors(value, schema["then"], at)
+        if (
+            "if" in schema and "then" in schema
+            and not self.errors(value, schema["if"], at)
+        ):
+            out += self.errors(value, schema["then"], at)
         return out
 
 
