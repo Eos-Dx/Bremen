@@ -156,6 +156,8 @@ def _parser() -> argparse.ArgumentParser:
         if name in ("deploy", "deploy-and-verify"):
             p.add_argument("--authorization", default=None,
                            help="owner xrd.deployment-authorization.v1 record (required)")
+    p = add("research-catalog-sync")
+    p.add_argument("--namespace", default="research-staging")
     p = add("rollback")
     p.add_argument("--model-id", required=True)
     p.add_argument("--to", default="previous")
@@ -216,6 +218,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_stage(ctx, "rollback", lambda: deploy.rollback_stage(
             ctx, model_id=args.model_id, to=args.to, namespace=args.namespace,
             restore=args.restore, smoke=args.smoke, image=args.image), force=True)
+    if args.command == "research-catalog-sync":
+        return run_stage(ctx, "research-catalog-sync", lambda: deploy.research_catalog_sync_stage(
+            ctx, namespace=args.namespace), force=True)
     if args.command == "prefetch-wheels":
         from bremen.release_pipeline.context import read_json
         from bremen.release_pipeline.target import (
