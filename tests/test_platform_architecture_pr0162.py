@@ -140,7 +140,12 @@ def test_all_public_routes_equal_baseline():
         ],
         key=lambda r: (r["path"], r["method"]),
     )
-    assert routes == json.loads((BASELINE / "public_routes.json").read_text())
+    from tests.research_route_inventory import RESEARCH_ROUTES
+
+    baseline = json.loads((BASELINE / "public_routes.json").read_text())
+    declared = [{"method": m, "path": p} for m, p in RESEARCH_ROUTES]
+    expected = sorted(baseline + declared, key=lambda r: (r["path"], r["method"]))
+    assert routes == expected
 
 
 def test_result_projection_equal_baseline():

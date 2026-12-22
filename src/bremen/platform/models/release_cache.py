@@ -332,6 +332,18 @@ class ReleaseCache:
         obs.cache_outcome("cold_ready")
         return installed
 
+    def verified_manifest(self, entry: Any) -> dict[str, Any]:
+        """Fetch the referenced release manifest and verify it without installing.
+
+        Same checks as the first steps of :meth:`install`: catalog reference,
+        manifest digest, release-manifest schema and model identity.
+        """
+        reference = self.resolve(entry)
+        body = self._fetch_manifest(reference)
+        document = self._parse_manifest(body, reference)
+        self._check_identity(document, reference, entry)
+        return document
+
     def read_ready(self, digest: str) -> dict[str, Any] | None:
         """Return the validated READY marker, or ``None`` when not READY."""
         if not isinstance(digest, str) or not _DIGEST_PATTERN.match(digest):

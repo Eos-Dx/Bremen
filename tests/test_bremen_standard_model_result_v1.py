@@ -538,8 +538,10 @@ def _live_routes():
 
 
 def test_route_inventory_identical_to_pr0156():
-    assert _live_routes() == PR0156_FROZEN_ROUTES
-    assert len(_live_routes()) == 29
+    from tests.research_route_inventory import RESEARCH_ROUTES
+
+    assert _live_routes() == PR0156_FROZEN_ROUTES | set(RESEARCH_ROUTES)
+    assert len(_live_routes()) == 29 + len(RESEARCH_ROUTES)
 
 
 def test_no_standard_result_endpoint_added():

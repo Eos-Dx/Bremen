@@ -417,8 +417,19 @@ def _validate_container_requirements_body(body_bytes: bytes) -> dict[str, Any]:
     return dict(data)
 
 
-def _validate_discovery_fields(data: dict[str, Any]) -> dict[str, Any]:
+def _validate_discovery_fields(
+    data: dict[str, Any],
+    *,
+    allowed_workflow_ids: frozenset[str] = _ALLOWED_WORKFLOW_IDS,
+    require_runtime_release: bool = False,
+) -> dict[str, Any]:
     """Validate discovery-specific fields.
+
+    ``allowed_workflow_ids`` defaults to the production MRI triage workflows;
+    a separate catalog (the research catalog) passes its own set, so a
+    workflow can only ever be discovered from the catalog it belongs to.
+    ``require_runtime_release`` rejects any entry that is not backed by an
+    immutable runtime release.
 
     Returns the validated data dict.
     Raises ValueError with a safe message on failure.
@@ -444,11 +455,13 @@ def _validate_discovery_fields(data: dict[str, Any]) -> dict[str, Any]:
 
     # workflow_id validation
     workflow_id = str(data["workflow_id"])
-    if workflow_id not in _ALLOWED_WORKFLOW_IDS:
+    if workflow_id not in allowed_workflow_ids:
         raise ValueError(
             f"Unsupported workflow_id: {workflow_id!r}. "
-            f"Allowed: {sorted(_ALLOWED_WORKFLOW_IDS)}"
+            f"Allowed: {sorted(allowed_workflow_ids)}"
         )
+    if require_runtime_release and "runtime_release" not in data:
+        raise ValueError("Manifest missing runtime_release (required by this catalog)")
 
     # IR-02: additive, optional runtime_release catalog extension. Applies
     # uniformly to both Bremen and Aramina manifests (validated before the
@@ -824,6 +837,8 @@ def discover_models(
     staging_dir: str | None = None,
     *,
     _s3_client: Any = None,
+    allowed_workflow_ids: frozenset[str] | None = None,
+    require_runtime_release: bool = False,
 ) -> CatalogDiscoveryResult:
     """Run the full S3 model discovery pipeline.
 
@@ -838,6 +853,9 @@ def discover_models(
     catalog_uri : The BREMEN_MODEL_CATALOG_URI value.
     staging_dir : Optional temp directory for artifact staging.
     _s3_client : Optional injected S3 client for testing.
+    allowed_workflow_ids : Workflows this catalog may contain (default: the
+        production MRI triage workflows ``bremen`` and ``aramina``).
+    require_runtime_release : Accept only runtime-release-backed entries.
 
     Returns
     -------
@@ -949,7 +967,15 @@ def discover_models(
                 validate_model_manifest(data)
 
             # Discovery-specific validation (handles both Bremen and Aramina)
-            data = _validate_discovery_fields(data)
+            data = _validate_discovery_fields(
+                data,
+                allowed_workflow_ids=(
+                    _ALLOWED_WORKFLOW_IDS
+                    if allowed_workflow_ids is None
+                    else frozenset(allowed_workflow_ids)
+                ),
+                require_runtime_release=require_runtime_release,
+            )
 
             phase1_data[pkg_dir.name] = data
             container_requirements_data[pkg_dir.name] = None
