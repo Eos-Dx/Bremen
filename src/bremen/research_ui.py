@@ -107,6 +107,8 @@ function poll(runId){
 function render(d){
   var list=document.getElementById('result-kv');list.textContent='';
   kv(list,'Run',d.run_id);kv(list,'Fixture',d.fixture_id+' (synthetic)');kv(list,'Run status',d.status);
+  var rr=d.runtime_release||{};
+  kv(list,'Release used by Worker',rr.manifest_digest||'none ('+(rr.attribution||'unknown')+')');
   if(d.error){kv(list,'Error',d.error);setMsg('run-msg','Run failed.');return}
   var res=d.result||{};var payload=res.payload||{};var out=payload.result||{};
   kv(list,'Workflow result',res.status);
