@@ -3,7 +3,8 @@
 Same conventions as the existing demo API: Bearer access token via
 ``_check_auth_gate``, ``X-Request-ID`` echo, safe JSON errors.  Unlike the
 public demo routes, research routes are closed when authentication is not
-configured.  Business logic lives in :mod:`bremen.platform.models.research`.
+configured, and only research users (``BREMEN_RESEARCH_USERS``, default: the
+configured Bremen account) are admitted.  Business logic lives in :mod:`bremen.platform.models.research`.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from fastapi.responses import JSONResponse
 from bremen.api.http.http_policy import _check_auth_gate
 
 MAX_BODY_BYTES = 4096
+ENV_RESEARCH_USERS = "BREMEN_RESEARCH_USERS"
 
 
 def _request_id(request: Request) -> str:
@@ -29,6 +31,38 @@ def _error(category: str, status: int, request_id: str) -> JSONResponse:
         status_code=status,
         headers={"X-Request-ID": request_id},
     )
+
+
+def research_users(config: object, env: dict | None = None) -> frozenset[str]:
+    """Usernames authorized for the research namespace.
+
+    ``BREMEN_RESEARCH_USERS`` (comma-separated) when set; otherwise only the
+    single configured Bremen account.  An explicitly empty value closes the
+    namespace to everyone.
+    """
+    import os
+
+    env = os.environ if env is None else env
+    raw = env.get(ENV_RESEARCH_USERS)
+    if raw is None:
+        user = getattr(config, "username", "") or ""
+        return frozenset({user}) if user else frozenset()
+    return frozenset(u.strip() for u in raw.split(",") if u.strip())
+
+
+def _is_research_user(request: Request, config: object) -> bool:
+    """The (already validated) bearer token's subject is a research user."""
+    from bremen.auth import AuthError, decode_access_token
+
+    header = request.headers.get("Authorization", "")
+    parts = header.split(None, 1)
+    if len(parts) != 2:
+        return False
+    try:
+        claims = decode_access_token(config, parts[1].strip())
+    except AuthError:
+        return False
+    return claims.sub in research_users(config)
 
 
 def _gate(request: Request) -> tuple[object | None, JSONResponse | None, str]:
@@ -46,6 +80,8 @@ def _gate(request: Request) -> tuple[object | None, JSONResponse | None, str]:
     denied = _check_auth_gate(request)
     if denied is not None:
         return None, denied, request_id
+    if not _is_research_user(request, config):
+        return None, _error("research_access_denied", 403, request_id), request_id
     try:
         catalog = get_research_catalog()
     except ResearchCatalogError as exc:

@@ -230,6 +230,47 @@ def test_research_api_requires_a_token(api):
     assert api.client.post("/demo/api/research/models/x/runs", json={"fixture_id": "a"}).status_code == 401
 
 
+def _bearer(username):
+    return {"Authorization": f"Bearer {create_access_token(_auth(), username)}"}
+
+
+def test_research_api_admits_only_research_users(api, monkeypatch):
+    from bremen.api.http.routers import research as router
+
+    monkeypatch.delenv(router.ENV_RESEARCH_USERS, raising=False)
+    # Default: only the configured Bremen account.
+    assert api.client.get("/demo/api/research/models", headers=api.headers).status_code == 200
+    other = _bearer("someone-else")
+    for method, path, kw in (("get", "/demo/api/research/models", {}),
+                             ("get", f"/demo/api/research/models/{MODEL_ID}", {}),
+                             ("post", f"/demo/api/research/models/{MODEL_ID}/runs",
+                              {"json": {"fixture_id": "SYN-ACCEPT-01"}}),
+                             ("get", "/demo/api/research/runs/r-1", {})):
+        r = getattr(api.client, method)(path, headers=other, **kw)
+        assert r.status_code == 403 and r.json()["error"] == "research_access_denied", path
+    assert api.runtime.calls == []
+    # Explicit allowlist.
+    monkeypatch.setenv(router.ENV_RESEARCH_USERS, "researcher-a, researcher-b")
+    assert api.client.get("/demo/api/research/models", headers=_bearer("researcher-b")).status_code == 200
+    assert api.client.get("/demo/api/research/models", headers=api.headers).status_code == 403
+    # Explicitly empty closes the namespace.
+    monkeypatch.setenv(router.ENV_RESEARCH_USERS, "")
+    assert api.client.get("/demo/api/research/models", headers=_bearer("researcher-a")).status_code == 403
+
+
+def test_forged_or_expired_tokens_are_refused(api):
+    import jwt as pyjwt
+
+    forged = pyjwt.encode({"sub": "operator", "token_type": "access", "iat": 0, "exp": 9e9, "jti": "x",
+                           "iss": "t", "aud": "t"}, "wrong-secret-" * 4, algorithm="HS256")
+    r = api.client.get("/demo/api/research/models", headers={"Authorization": f"Bearer {forged}"})
+    assert r.status_code == 401
+    expired = pyjwt.encode({"sub": "operator", "token_type": "access", "iat": 0, "exp": 1, "jti": "x",
+                            "iss": "t", "aud": "t"}, SECRET, algorithm="HS256")
+    r = api.client.get("/demo/api/research/models", headers={"Authorization": f"Bearer {expired}"})
+    assert r.status_code == 401
+
+
 def test_research_api_not_configured(api, monkeypatch):
     monkeypatch.delenv(research.ENV_RESEARCH_CATALOG_URI)
     r = api.client.get("/demo/api/research/models", headers=api.headers)
