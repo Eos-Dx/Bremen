@@ -17,9 +17,9 @@ import base64
 import hashlib
 import os
 import zipfile
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
 
 from bremen.ml_plugin import PLUGIN_DISTRIBUTION, PLUGIN_VERSION
 
@@ -97,7 +97,7 @@ def _dist_info_name() -> str:
     return f"{PLUGIN_DISTRIBUTION.replace('-', '_')}-{PLUGIN_VERSION}.dist-info"
 
 
-def _metadata() -> bytes:
+def _metadata(requires_dist: tuple[str, ...] = PLUGIN_REQUIRES_DIST) -> bytes:
     lines = [
         "Metadata-Version: 2.1",
         f"Name: {PLUGIN_DISTRIBUTION}",
@@ -105,24 +105,24 @@ def _metadata() -> bytes:
         "Summary: Standalone ML plugin for Bremen inference releases",
         "Requires-Python: >=3.13,<3.14",
     ]
-    lines.extend(f"Requires-Dist: {requirement}" for requirement in PLUGIN_REQUIRES_DIST)
+    lines.extend(f"Requires-Dist: {requirement}" for requirement in requires_dist)
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
 def _wheel_metadata() -> bytes:
     return (
-        "Wheel-Version: 1.0\n"
-        "Generator: bremen-release-build\n"
-        "Root-Is-Purelib: true\n"
-        "Tag: py3-none-any\n"
-    ).encode("utf-8")
+        b"Wheel-Version: 1.0\n"
+        b"Generator: bremen-release-build\n"
+        b"Root-Is-Purelib: true\n"
+        b"Tag: py3-none-any\n"
+    )
 
 
 def _entry_points() -> bytes:
     return (
-        "[console_scripts]\n"
-        "bremen-ml-worker = bremen.ml_plugin.entrypoint:main\n"
-    ).encode("utf-8")
+        b"[console_scripts]\n"
+        b"bremen-ml-worker = bremen.ml_plugin.entrypoint:main\n"
+    )
 
 
 def _record_hash(data: bytes) -> str:
@@ -139,11 +139,13 @@ def _zip_info(name: str) -> zipfile.ZipInfo:
     return info
 
 
-def _iter_members(source_root: Path) -> Iterable[tuple[str, bytes]]:
+def _iter_members(
+    source_root: Path, requires_dist: tuple[str, ...] = PLUGIN_REQUIRES_DIST,
+) -> Iterable[tuple[str, bytes]]:
     for archive_name, source in plugin_package_files(source_root):
         yield archive_name, source.read_bytes()
     dist_info = _dist_info_name()
-    yield f"{dist_info}/METADATA", _metadata()
+    yield f"{dist_info}/METADATA", _metadata(requires_dist)
     yield f"{dist_info}/WHEEL", _wheel_metadata()
     yield f"{dist_info}/entry_points.txt", _entry_points()
 
@@ -152,8 +154,14 @@ def build_plugin_wheel(
     output_dir: str | os.PathLike[str],
     *,
     source_root: str | os.PathLike[str] | None = None,
+    requires_dist: tuple[str, ...] | None = None,
 ) -> WheelBuildResult:
-    """Build the deterministic plugin wheel and return its hash and members."""
+    """Build the deterministic plugin wheel and return its hash and members.
+
+    ``requires_dist`` (optional, additive) declares a release-specific exact
+    runtime closure; the default is the IR-03 ``PLUGIN_REQUIRES_DIST`` so the
+    five existing releases keep byte-identical wheels.
+    """
     root = Path(source_root) if source_root is not None else _SOURCE_ROOT
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
@@ -163,7 +171,12 @@ def build_plugin_wheel(
     )
     destination = output / filename
 
-    members = list(_iter_members(root))
+    members = list(
+        _iter_members(
+            root,
+            tuple(requires_dist) if requires_dist is not None else PLUGIN_REQUIRES_DIST,
+        )
+    )
     record_name = f"{_dist_info_name()}/RECORD"
     record_lines = [
         f"{name},{_record_hash(data)},{len(data)}" for name, data in members

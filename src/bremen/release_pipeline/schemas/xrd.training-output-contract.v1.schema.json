@@ -1,0 +1,743 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "xrd.training-output-contract.v1",
+ "title": "XRD Training Output Contract v1 (TOC)",
+ "description": "Record every XRD training experiment must produce when registering a model version in MLflow. The release pipeline resolves it for an explicit immutable model version; a missing or invalid TOC BLOCKS the release. Values are never invented: an absent mandatory value is an error, and the literal strings NOT_DECLARED / UNKNOWN / TODO are rejected anywhere. NOT_APPLICABLE is accepted only where the schema says so and must carry a justification. Every hash states its form (file_bytes = sha256 of exact bytes; canonical_json_sorted_v1 = sha256 of json.dumps(obj, sort_keys=True) utf-8 (default separators); canonical_json_sorted_compact_v1 = sha256 of json.dumps(obj, sort_keys=True, separators=(',', ':')) utf-8, the form used by xrd_analysis _sha). The contract contains no patient-level data, no model coefficients and no credentials.",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "schema",
+  "model",
+  "source",
+  "training_run",
+  "features",
+  "dataset",
+  "preprocessing",
+  "parameters",
+  "thresholds",
+  "signatures",
+  "output_contract",
+  "evaluation",
+  "qualification",
+  "golden",
+  "runtime",
+  "generated"
+ ],
+ "$defs": {
+  "sha256": {
+   "type": "string",
+   "pattern": "^[0-9a-f]{64}$"
+  },
+  "commit": {
+   "type": "string",
+   "pattern": "^[0-9a-f]{40}$"
+  },
+  "nonempty": {
+   "type": "string",
+   "minLength": 1,
+   "not": {
+    "enum": [
+     "NOT_DECLARED",
+     "UNKNOWN",
+     "TODO",
+     "TBD",
+     ""
+    ]
+   }
+  },
+  "hashref": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "sha256",
+    "form"
+   ],
+   "properties": {
+    "sha256": {
+     "$ref": "#/$defs/sha256"
+    },
+    "form": {
+     "enum": [
+      "file_bytes",
+      "canonical_json_sorted_v1",
+      "canonical_json_sorted_compact_v1",
+      "declared_in_pinned_record"
+     ]
+    },
+    "name": {
+     "type": "string"
+    },
+    "pinned_record": {
+     "type": "string",
+     "description": "required when form=declared_in_pinned_record: name of the frozen record (itself listed in generated.derived_from) that declares this value; the pipeline cannot recompute it (e.g. it needs patient-level data) and records it as DECLARED, not VERIFIED"
+    }
+   },
+   "allOf": [
+    {
+     "if": {
+      "properties": {
+       "form": {
+        "const": "declared_in_pinned_record"
+       }
+      }
+     },
+     "then": {
+      "required": [
+       "pinned_record"
+      ]
+     }
+    }
+   ]
+  },
+  "not_applicable": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "NOT_APPLICABLE"
+   ],
+   "properties": {
+    "NOT_APPLICABLE": {
+     "$ref": "#/$defs/nonempty"
+    }
+   }
+  }
+ },
+ "properties": {
+  "schema": {
+   "const": "xrd.training-output-contract.v1"
+  },
+  "model": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "registered_name",
+    "version",
+    "model_uri",
+    "artifact",
+    "model_family"
+   ],
+   "properties": {
+    "registered_name": {
+     "type": "string",
+     "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+    },
+    "version": {
+     "type": "string",
+     "pattern": "^[1-9][0-9]*$",
+     "description": "MLflow model version (immutable). Aliases and stages are never accepted."
+    },
+    "model_uri": {
+     "type": "string",
+     "pattern": "^models:/[a-z0-9][a-z0-9._-]{0,127}/[1-9][0-9]*$"
+    },
+    "model_family": {
+     "$ref": "#/$defs/nonempty",
+     "description": "e.g. sklearn-pipeline; selects the generic loader/exporter, never a model-specific code path"
+    },
+    "artifact": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "path_in_model",
+      "sha256",
+      "bytes",
+      "format",
+      "loader"
+     ],
+     "properties": {
+      "path_in_model": {
+       "$ref": "#/$defs/nonempty"
+      },
+      "sha256": {
+       "$ref": "#/$defs/sha256",
+       "description": "file_bytes form, always"
+      },
+      "bytes": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "format": {
+       "$ref": "#/$defs/nonempty"
+      },
+      "loader": {
+       "enum": [
+        "joblib",
+        "mlflow.sklearn",
+        "mlflow.pyfunc"
+       ]
+      }
+     }
+    }
+   }
+  },
+  "source": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "repository",
+    "commit",
+    "package",
+    "worktree_clean"
+   ],
+   "properties": {
+    "repository": {
+     "$ref": "#/$defs/nonempty"
+    },
+    "commit": {
+     "$ref": "#/$defs/commit"
+    },
+    "package": {
+     "type": "object",
+     "required": [
+      "name",
+      "version"
+     ],
+     "properties": {
+      "name": {
+       "$ref": "#/$defs/nonempty"
+      },
+      "version": {
+       "$ref": "#/$defs/nonempty"
+      }
+     },
+     "additionalProperties": false
+    },
+    "worktree_clean": {
+     "oneOf": [
+      {
+       "const": true
+      },
+      {
+       "const": "NOT_ATTESTED_PRE_CONTRACT"
+      }
+     ],
+     "description": "true = clean checkout attested (observed by the generator, or by an xrd.source-attestation.v1 record listed in generated.derived_from). NOT_ATTESTED_PRE_CONTRACT is allowed only when generated.mode = BINDING_OF_FROZEN_RECORDS and no record attests the checkout state; the release pipeline must then propagate the caveat SOURCE_NOT_ATTESTED_PRE_CONTRACT to the release, deployment receipt and UI."
+    },
+    "patches": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/hashref"
+     },
+     "description": "patches applied on top of commit that fully define the training source (worktree_clean then means commit+patches)"
+    }
+   }
+  },
+  "training_run": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "tracking_scope",
+    "experiment_id",
+    "run_id",
+    "record",
+    "preregistration_id",
+    "preregistration"
+   ],
+   "properties": {
+    "tracking_scope": {
+     "const": "loopback-private"
+    },
+    "experiment_id": {
+     "$ref": "#/$defs/nonempty"
+    },
+    "run_id": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{32}$"
+    },
+    "record": {
+     "$ref": "#/$defs/hashref"
+    },
+    "preregistration_id": {
+     "$ref": "#/$defs/nonempty"
+    },
+    "preregistration": {
+     "$ref": "#/$defs/hashref"
+    },
+    "final_fit_policy": {
+     "$ref": "#/$defs/hashref"
+    }
+   }
+  },
+  "features": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "feature_set",
+    "n",
+    "dtype",
+    "ordering",
+    "feature_contract"
+   ],
+   "properties": {
+    "feature_set": {
+     "$ref": "#/$defs/nonempty"
+    },
+    "n": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "dtype": {
+     "enum": [
+      "float64",
+      "float32"
+     ]
+    },
+    "ordering": {
+     "$ref": "#/$defs/hashref"
+    },
+    "feature_contract": {
+     "oneOf": [
+      {
+       "$ref": "#/$defs/hashref"
+      },
+      {
+       "$ref": "#/$defs/not_applicable"
+      }
+     ]
+    }
+   }
+  },
+  "dataset": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "synthetic",
+    "dataset_manifest",
+    "cohort_id",
+    "cohort_version",
+    "cohort"
+   ],
+   "properties": {
+    "synthetic": {
+     "type": "boolean"
+    },
+    "dataset_manifest": {
+     "$ref": "#/$defs/hashref"
+    },
+    "cohort_id": {
+     "$ref": "#/$defs/nonempty"
+    },
+    "cohort_version": {
+     "$ref": "#/$defs/nonempty"
+    },
+    "cohort": {
+     "$ref": "#/$defs/hashref"
+    },
+    "aggregate_counts_only": {
+     "const": true
+    }
+   }
+  },
+  "preprocessing": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "release",
+    "steps"
+   ],
+   "properties": {
+    "release": {
+     "$ref": "#/$defs/nonempty",
+     "description": "Bremen preprocessing release id, or 'none' when inputs are already the model's feature vector"
+    },
+    "steps": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "object",
+      "required": [
+       "name",
+       "fitted_inside_artifact"
+      ],
+      "properties": {
+       "name": {
+        "$ref": "#/$defs/nonempty"
+       },
+       "fitted_inside_artifact": {
+        "type": "boolean"
+       }
+      },
+      "additionalProperties": false
+     }
+    },
+    "config": {
+     "oneOf": [
+      {
+       "$ref": "#/$defs/hashref"
+      },
+      {
+       "$ref": "#/$defs/not_applicable"
+      }
+     ]
+    }
+   }
+  },
+  "parameters": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "hyperparameters",
+    "hyperparameters_hash"
+   ],
+   "properties": {
+    "hyperparameters": {
+     "type": "object",
+     "description": "declared scalar hyperparameters (no fitted coefficients)"
+    },
+    "hyperparameters_hash": {
+     "$ref": "#/$defs/hashref"
+    }
+   }
+  },
+  "thresholds": {
+   "type": "array",
+   "minItems": 1,
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "name",
+     "value",
+     "source",
+     "label",
+     "access"
+    ],
+    "properties": {
+     "name": {
+      "$ref": "#/$defs/nonempty"
+     },
+     "value": {
+      "type": "number"
+     },
+     "source": {
+      "$ref": "#/$defs/nonempty"
+     },
+     "label": {
+      "$ref": "#/$defs/nonempty"
+     },
+     "access": {
+      "const": "READ_ONLY_IDENTITY"
+     }
+    }
+   }
+  },
+  "signatures": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "input",
+    "output",
+    "mlflow_signature_present"
+   ],
+   "properties": {
+    "input": {
+     "type": "object",
+     "required": [
+      "type",
+      "shape",
+      "dtype",
+      "missing_values"
+     ],
+     "properties": {
+      "type": {
+       "const": "tensor"
+      },
+      "shape": {
+       "type": "array",
+       "minItems": 2,
+       "maxItems": 2
+      },
+      "dtype": {
+       "enum": [
+        "float64",
+        "float32"
+       ]
+      },
+      "missing_values": {
+       "const": "NOT_ACCEPTED"
+      }
+     },
+     "additionalProperties": false
+    },
+    "output": {
+     "type": "object",
+     "required": [
+      "score_source",
+      "score_range",
+      "decision_rule"
+     ],
+     "properties": {
+      "score_source": {
+       "$ref": "#/$defs/nonempty"
+      },
+      "score_range": {
+       "type": "array"
+      },
+      "decision_rule": {
+       "$ref": "#/$defs/nonempty"
+      }
+     },
+     "additionalProperties": false
+    },
+    "mlflow_signature_present": {
+     "const": true
+    }
+   }
+  },
+  "output_contract": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "contract_id",
+    "schema",
+    "hash"
+   ],
+   "properties": {
+    "contract_id": {
+     "$ref": "#/$defs/nonempty"
+    },
+    "schema": {
+     "const": "xrd.output-contract.v1"
+    },
+    "hash": {
+     "$ref": "#/$defs/hashref"
+    }
+   }
+  },
+  "evaluation": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "design",
+    "metrics",
+    "negative_results",
+    "record"
+   ],
+   "properties": {
+    "design": {
+     "$ref": "#/$defs/nonempty"
+    },
+    "metrics": {
+     "type": "object",
+     "minProperties": 1
+    },
+    "negative_results": {
+     "type": "array",
+     "description": "registered criteria not met; empty list only if all were met"
+    },
+    "record": {
+     "$ref": "#/$defs/hashref"
+    }
+   }
+  },
+  "qualification": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "status_label",
+    "scientific_status",
+    "clinical_validation",
+    "permitted_contexts",
+    "forbidden_contexts",
+    "authorizations"
+   ],
+   "properties": {
+    "status_label": {
+     "enum": [
+      "RESEARCH_REFERENCE_ONLY",
+      "RESEARCH_CANDIDATE",
+      "ENGINEERING_TEST_ONLY"
+     ]
+    },
+    "scientific_status": {
+     "enum": [
+      "SCIENTIFIC_HYPOTHESIS_NOT_SUPPORTED",
+      "SCIENTIFIC_HYPOTHESIS_SUPPORTED",
+      "NOT_A_SCIENTIFIC_EXPERIMENT"
+     ]
+    },
+    "clinical_validation": {
+     "const": "NOT_CLINICALLY_VALIDATED",
+     "description": "v1 has no clinically validated state; clinical activation is outside this contract"
+    },
+    "permitted_contexts": {
+     "type": "array",
+     "minItems": 1
+    },
+    "forbidden_contexts": {
+     "type": "array",
+     "minItems": 1
+    },
+    "authorizations": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "$ref": "#/$defs/nonempty"
+     }
+    }
+   }
+  },
+  "golden": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "grs_schema",
+    "block_id",
+    "block_sha256",
+    "grs_file",
+    "cases",
+    "synthetic_only",
+    "tolerance"
+   ],
+   "properties": {
+    "grs_schema": {
+     "const": "xrd.golden-reference-standard.v1"
+    },
+    "block_id": {
+     "$ref": "#/$defs/nonempty"
+    },
+    "block_sha256": {
+     "$ref": "#/$defs/sha256",
+     "description": "canonical_json_sorted_compact_v1 of the GRS block object with its block_sha256 key removed"
+    },
+    "grs_file": {
+     "$ref": "#/$defs/hashref"
+    },
+    "cases": {
+     "type": "object",
+     "required": [
+      "accept",
+      "reject",
+      "reject_identity"
+     ],
+     "properties": {
+      "accept": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "reject": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "reject_identity": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     "additionalProperties": false
+    },
+    "synthetic_only": {
+     "const": true
+    },
+    "tolerance": {
+     "type": "object",
+     "required": [
+      "score_abs",
+      "decision"
+     ],
+     "properties": {
+      "score_abs": {
+       "type": "number",
+       "exclusiveMinimum": 0,
+       "maximum": 1e-09
+      },
+      "decision": {
+       "const": "exact"
+      }
+     },
+     "additionalProperties": false
+    }
+   }
+  },
+  "runtime": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "python_version",
+    "requirements",
+    "dependency_lock"
+   ],
+   "properties": {
+    "python_version": {
+     "type": "string",
+     "pattern": "^3\\.[0-9]+\\.[0-9]+$"
+    },
+    "requirements": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]+==[A-Za-z0-9.+_-]+$"
+     }
+    },
+    "dependency_lock": {
+     "$ref": "#/$defs/hashref"
+    }
+   }
+  },
+  "generated": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "generator",
+    "generator_version",
+    "mode",
+    "utc"
+   ],
+   "properties": {
+    "generator": {
+     "$ref": "#/$defs/nonempty"
+    },
+    "generator_version": {
+     "$ref": "#/$defs/nonempty"
+    },
+    "mode": {
+     "enum": [
+      "AUTOMATIC_AT_REGISTRATION",
+      "BINDING_OF_FROZEN_RECORDS"
+     ],
+     "description": "BINDING_OF_FROZEN_RECORDS is only for models registered before v1; the binding derives every value from hash-pinned frozen records and lists them in derived_from"
+    },
+    "derived_from": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/hashref"
+     }
+    },
+    "utc": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ "x-schema-revision": "1.0.1 (2026-12-22, ML-OPS): additive clarifications; every TOC valid under 1.0.0 that does not depend on the corrected description stays valid",
+ "allOf": [
+  {
+   "if": {
+    "properties": {
+     "source": {
+      "properties": {
+       "worktree_clean": {
+        "const": "NOT_ATTESTED_PRE_CONTRACT"
+       }
+      },
+      "required": [
+       "worktree_clean"
+      ]
+     }
+    }
+   },
+   "then": {
+    "properties": {
+     "generated": {
+      "properties": {
+       "mode": {
+        "const": "BINDING_OF_FROZEN_RECORDS"
+       }
+      }
+     }
+    }
+   }
+  }
+ ]
+}

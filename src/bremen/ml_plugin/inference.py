@@ -9,7 +9,9 @@ implemented here.
 
 from __future__ import annotations
 
-from typing import Any, Callable, Mapping
+import os
+from collections.abc import Callable, Mapping
+from typing import Any
 
 from bremen.contracts.model_runtime import (
     ModelConfigurationRequiredError,
@@ -36,6 +38,7 @@ from bremen.contracts.worker_protocol import (
 )
 from bremen.ml_plugin.errors import (
     PluginArtifactError,
+    PluginContractRejection,
     PluginError,
     PluginInputError,
     PluginReleaseError,
@@ -44,12 +47,19 @@ from bremen.ml_plugin.release import (
     ReleaseConfig,
     apply_feature_library_backend,
     apply_preprocessing_environment,
+    file_sha256,
     load_release_config,
+    manifest_file_digests,
 )
 from bremen.ml_plugin.variants import (
+    CONTRACT_FEATURE_VECTOR_VARIANT,
     VariantSpec,
     build_model_input,
+    contract_pins,
+    contract_variant_spec,
+    load_feature_vector_runtime,
     load_runtime,
+    runtime_pins,
     variant_spec,
 )
 
@@ -61,7 +71,7 @@ __all__ = [
 RuntimeLoader = Callable[..., Any]
 
 
-def runtime_for_requirements(spec: VariantSpec) -> Any:
+def runtime_for_requirements(spec: VariantSpec, config: ReleaseConfig | None = None) -> Any:
     """Construct the runtime needed to describe requirements.
 
     No artifact is deserialized: ``model_requirements()`` is static
@@ -73,11 +83,19 @@ def runtime_for_requirements(spec: VariantSpec) -> Any:
 
         return BremenRuntime(None)
     if spec.runtime_kind == "aramina":
-        from bremen.model_packages.aramina_v0213 import AraminaRuntime
         from bremen.ml_plugin.variants import ArtifactEntry
+        from bremen.model_packages.aramina_v0213 import AraminaRuntime
 
         return AraminaRuntime(
             entry=ArtifactEntry(spec, artifact_path="", checksum=spec.artifact_checksum)
+        )
+    if spec.runtime_kind in ("feature_vector", "contract_feature_vector"):
+        from bremen.ml_plugin.feature_vector import FeatureVectorRuntime
+
+        return FeatureVectorRuntime(
+            pins=runtime_pins(spec, config) if config is not None else contract_pins(spec),
+            workflow_id=spec.workflow_id,
+            model_id=spec.model_id,
         )
     raise PluginReleaseError("unknown_runtime_kind")
 
@@ -107,7 +125,15 @@ def _error_details(exc: BaseException) -> dict[str, Any] | None:
     traceback, exception text, paths, patient data, or artifact internals.
     ``preprocessing_diagnostic`` is transported as the structured dict the
     public Aramina contract defines — never coerced to a string.
+
+    Contract rejections transport exactly their ``REJ_*`` rejection code
+    and the contract id.
     """
+    if isinstance(exc, PluginContractRejection):
+        return {
+            "rejection_code": exc.rejection_code,
+            "contract_id": exc.contract_id,
+        }
     try:
         from bremen.model_packages.aramina_v0213.errors import AraminaWorkflowError
     except Exception:  # pragma: no cover - defensive import guard
@@ -162,6 +188,8 @@ def _safe_reason(exc: BaseException) -> str:
 
 
 def _error_code(exc: BaseException) -> str:
+    if isinstance(exc, PluginContractRejection):
+        return exc.worker_error_code
     if isinstance(exc, PluginInputError):
         return ERROR_CODE_INPUT_INVALID
     if isinstance(exc, PluginArtifactError):
@@ -199,9 +227,39 @@ def _error_code(exc: BaseException) -> str:
     return ERROR_CODE_INFERENCE_FAILED
 
 
+def _verify_contract_release_binding(
+    request: WorkerRequest, spec: VariantSpec, config: ReleaseConfig,
+) -> None:
+    """Bind a contract-driven release's pins to the requested manifest digest.
+
+    The pins live in ``configs/runtime.json`` and the output contract file;
+    both must carry exactly the bytes the digest-bound manifest declares.
+    """
+    if request.model_id != spec.model_id:
+        raise PluginReleaseError("model_identity_mismatch")
+    if request.release_digest != config.manifest_sha256:
+        raise PluginReleaseError("release_digest_mismatch")
+    declared = manifest_file_digests(config.release_dir)
+    for relative in ("configs/runtime.json", config.output_contract_relative_path):
+        if not relative or declared.get(relative) != file_sha256(
+            os.path.join(config.release_dir, *relative.split("/"))
+        ):
+            raise PluginReleaseError("release_file_digest_mismatch")
+    pins = runtime_pins(spec, config)
+    if config.artifact_sha256 != pins.estimator_sha256:
+        raise PluginContractRejection(
+            "REJ_IDENTITY",
+            worker_error_code=pins.worker_code_by_rejection["REJ_IDENTITY"],
+            contract_id=pins.contract_id,
+        )
+
+
 def _verify_release_binding(
     request: WorkerRequest, spec: VariantSpec, config: ReleaseConfig,
 ) -> None:
+    if spec.runtime_kind == "contract_feature_vector":
+        _verify_contract_release_binding(request, spec, config)
+        return
     if config.release_id != spec.release_id:
         raise PluginReleaseError("release_identity_mismatch")
     if request.model_id != spec.model_id:
@@ -209,6 +267,13 @@ def _verify_release_binding(
     if request.release_digest != config.manifest_sha256:
         raise PluginReleaseError("release_digest_mismatch")
     if config.artifact_sha256 != spec.artifact_checksum:
+        if spec.runtime_kind == "feature_vector":
+            pins = contract_pins(spec)
+            raise PluginContractRejection(
+                "REJ_IDENTITY",
+                worker_error_code=ERROR_CODE_MODEL_NOT_READY,
+                contract_id=pins.contract_id,
+            )
         raise PluginArtifactError("artifact_identity_mismatch")
 
 
@@ -227,13 +292,17 @@ def execute_operation(
     """
     try:
         config = load_release_config(release_dir)
-        spec = variant_spec(config.variant)
+        spec = (
+            contract_variant_spec(config)
+            if config.variant == CONTRACT_FEATURE_VECTOR_VARIANT
+            else variant_spec(config.variant)
+        )
         _verify_release_binding(request, spec, config)
         apply_preprocessing_environment(config)
         apply_feature_library_backend(config)
 
         if request.operation == "requirements":
-            runtime = runtime_for_requirements(spec)
+            runtime = runtime_for_requirements(spec, config)
             payload = encode_model_requirements(runtime.model_requirements())
             # The model package's static requirements view is release-family
             # metadata; the release descriptor owns the concrete artifact
@@ -252,12 +321,18 @@ def execute_operation(
                 error=None,
             )
 
-        loader = runtime_loader or load_runtime
-        runtime = loader(
-            spec,
-            artifact_path=config.artifact_path,
-            checksum=config.artifact_sha256,
-        )
+        if (
+            spec.runtime_kind in ("feature_vector", "contract_feature_vector")
+            and runtime_loader is None
+        ):
+            runtime = load_feature_vector_runtime(spec, config)
+        else:
+            loader = runtime_loader or load_runtime
+            runtime = loader(
+                spec,
+                artifact_path=config.artifact_path,
+                checksum=config.artifact_sha256,
+            )
         model_input = build_model_input(
             spec, release_dir=release_dir, job_dir=job_dir, payload=request.payload,
         )

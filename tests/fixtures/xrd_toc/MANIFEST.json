@@ -1,0 +1,325 @@
+{
+ "fixtures": [
+  {
+   "expect": "valid",
+   "file": "valid/v01_automatic_synthetic.json"
+  },
+  {
+   "expect": "valid",
+   "file": "valid/v02_binding_of_frozen_records.json"
+  },
+  {
+   "expect": "valid",
+   "file": "valid/v03_binding_not_attested_pre_contract.json"
+  },
+  {
+   "expect": "valid",
+   "file": "valid/v04_automatic_compact_hash_form.json"
+  },
+  {
+   "code": "SCHEMA_REQUIRED",
+   "expect": "invalid",
+   "file": "invalid/i01_missing_golden.json",
+   "layer": "SCHEMA",
+   "path": "$.golden"
+  },
+  {
+   "code": "SCHEMA_NOT",
+   "expect": "invalid",
+   "file": "invalid/i02_not_declared_model_family.json",
+   "layer": "SCHEMA",
+   "path": "$.model.model_family"
+  },
+  {
+   "code": "RULE_FORBIDDEN_LITERAL",
+   "expect": "invalid",
+   "file": "invalid/i03_unknown_in_free_hyperparameter.json",
+   "layer": "CONTRACT_RULE",
+   "path": "$.parameters.hyperparameters.model.alpha"
+  },
+  {
+   "code": "SCHEMA_NOT",
+   "expect": "invalid",
+   "file": "invalid/i04_todo_cohort_version.json",
+   "layer": "SCHEMA",
+   "path": "$.dataset.cohort_version"
+  },
+  {
+   "code": "SCHEMA_NOT",
+   "expect": "invalid",
+   "file": "invalid/i05_tbd_preprocessing_release.json",
+   "layer": "SCHEMA",
+   "path": "$.preprocessing.release"
+  },
+  {
+   "code": "SCHEMA_MIN_LENGTH",
+   "expect": "invalid",
+   "file": "invalid/i06_empty_repository.json",
+   "layer": "SCHEMA",
+   "path": "$.source.repository"
+  },
+  {
+   "code": "SCHEMA_REQUIRED",
+   "expect": "invalid",
+   "file": "invalid/i07_not_applicable_where_not_allowed.json",
+   "layer": "SCHEMA",
+   "path": "$.dataset.dataset_manifest.sha256"
+  },
+  {
+   "code": "SCHEMA_ONE_OF",
+   "expect": "invalid",
+   "file": "invalid/i08_not_applicable_without_justification.json",
+   "layer": "SCHEMA",
+   "path": "$.features.feature_contract"
+  },
+  {
+   "code": "RULE_NOT_APPLICABLE_PLACEMENT",
+   "expect": "invalid",
+   "file": "invalid/i09_not_applicable_string_value.json",
+   "layer": "CONTRACT_RULE",
+   "path": "$.evaluation.design"
+  },
+  {
+   "code": "SCHEMA_ENUM",
+   "expect": "invalid",
+   "file": "invalid/i10_unknown_hash_form.json",
+   "layer": "SCHEMA",
+   "path": "$.dataset.cohort.form"
+  },
+  {
+   "code": "SCHEMA_REQUIRED",
+   "expect": "invalid",
+   "file": "invalid/i11_declared_without_pinned_record.json",
+   "layer": "SCHEMA",
+   "path": "$.features.ordering.pinned_record"
+  },
+  {
+   "code": "RULE_PINNED_RECORD",
+   "expect": "invalid",
+   "file": "invalid/i12_pinned_record_not_in_derived_from.json",
+   "layer": "CONTRACT_RULE",
+   "path": "$.features.ordering.pinned_record"
+  },
+  {
+   "code": "RULE_DERIVED_FROM",
+   "expect": "invalid",
+   "file": "invalid/i13_binding_without_derived_from.json",
+   "layer": "CONTRACT_RULE",
+   "path": "$.generated.derived_from"
+  },
+  {
+   "code": "SCHEMA_PATTERN",
+   "expect": "invalid",
+   "file": "invalid/i14_version_alias.json",
+   "layer": "SCHEMA",
+   "path": "$.model.version"
+  },
+  {
+   "code": "SCHEMA_PATTERN",
+   "expect": "invalid",
+   "file": "invalid/i15_version_latest_uri.json",
+   "layer": "SCHEMA",
+   "path": "$.model.model_uri"
+  },
+  {
+   "code": "RULE_MODEL_URI",
+   "expect": "invalid",
+   "file": "invalid/i16_model_uri_mismatch.json",
+   "layer": "CONTRACT_RULE",
+   "path": "$.model.model_uri"
+  },
+  {
+   "code": "SCHEMA_ONE_OF",
+   "expect": "invalid",
+   "file": "invalid/i17_worktree_dirty.json",
+   "layer": "SCHEMA",
+   "path": "$.source.worktree_clean"
+  },
+  {
+   "code": "SCHEMA_CONST",
+   "expect": "invalid",
+   "file": "invalid/i18_clinically_validated.json",
+   "layer": "SCHEMA",
+   "path": "$.qualification.clinical_validation"
+  },
+  {
+   "code": "SCHEMA_CONST",
+   "expect": "invalid",
+   "file": "invalid/i19_tunable_threshold.json",
+   "layer": "SCHEMA",
+   "path": "$.thresholds[0].access"
+  },
+  {
+   "code": "SCHEMA_MAXIMUM",
+   "expect": "invalid",
+   "file": "invalid/i20_loose_tolerance.json",
+   "layer": "SCHEMA",
+   "path": "$.golden.tolerance.score_abs"
+  },
+  {
+   "code": "SCHEMA_EXCLUSIVE_MINIMUM",
+   "expect": "invalid",
+   "file": "invalid/i21_zero_tolerance.json",
+   "layer": "SCHEMA",
+   "path": "$.golden.tolerance.score_abs"
+  },
+  {
+   "code": "SCHEMA_CONST",
+   "expect": "invalid",
+   "file": "invalid/i22_golden_not_synthetic.json",
+   "layer": "SCHEMA",
+   "path": "$.golden.synthetic_only"
+  },
+  {
+   "code": "SCHEMA_ADDITIONAL_PROPERTY",
+   "expect": "invalid",
+   "file": "invalid/i23_extra_top_level_coefficients.json",
+   "layer": "SCHEMA",
+   "path": "$.coefficients"
+  },
+  {
+   "code": "SCHEMA_PATTERN",
+   "expect": "invalid",
+   "file": "invalid/i24_uppercase_sha256.json",
+   "layer": "SCHEMA",
+   "path": "$.model.artifact.sha256"
+  },
+  {
+   "code": "SCHEMA_PATTERN",
+   "expect": "invalid",
+   "file": "invalid/i25_sha256_trailing_newline.json",
+   "layer": "SCHEMA",
+   "path": "$.model.artifact.sha256"
+  },
+  {
+   "code": "SCHEMA_PATTERN",
+   "expect": "invalid",
+   "file": "invalid/i26_run_id_not_hex.json",
+   "layer": "SCHEMA",
+   "path": "$.training_run.run_id"
+  },
+  {
+   "code": "SCHEMA_CONST",
+   "expect": "invalid",
+   "file": "invalid/i27_tracking_scope_remote.json",
+   "layer": "SCHEMA",
+   "path": "$.training_run.tracking_scope"
+  },
+  {
+   "code": "SCHEMA_CONST",
+   "expect": "invalid",
+   "file": "invalid/i28_signature_absent.json",
+   "layer": "SCHEMA",
+   "path": "$.signatures.mlflow_signature_present"
+  },
+  {
+   "code": "RULE_SIGNATURE_SHAPE",
+   "expect": "invalid",
+   "file": "invalid/i29_signature_shape_mismatch.json",
+   "layer": "CONTRACT_RULE",
+   "path": "$.signatures.input.shape[1]"
+  },
+  {
+   "code": "RULE_SIGNATURE_DTYPE",
+   "expect": "invalid",
+   "file": "invalid/i30_signature_dtype_mismatch.json",
+   "layer": "CONTRACT_RULE",
+   "path": "$.signatures.input.dtype"
+  },
+  {
+   "code": "RULE_HYPERPARAMETER_SCALAR",
+   "expect": "invalid",
+   "file": "invalid/i31_coefficient_array_in_hyperparameters.json",
+   "layer": "CONTRACT_RULE",
+   "path": "$.parameters.hyperparameters.model.coef"
+  },
+  {
+   "code": "RULE_HASH_SELF",
+   "expect": "invalid",
+   "file": "invalid/i32_hyperparameters_hash_wrong.json",
+   "layer": "CONTRACT_RULE",
+   "path": "$.parameters.hyperparameters_hash"
+  },
+  {
+   "code": "RULE_PRIVATE_PATTERN",
+   "expect": "invalid",
+   "file": "invalid/i33_local_path_leak.json",
+   "layer": "CONTRACT_RULE",
+   "path": "$.source.repository"
+  },
+  {
+   "code": "RULE_PRIVATE_PATTERN",
+   "expect": "invalid",
+   "file": "invalid/i34_download_path_leak.json",
+   "layer": "CONTRACT_RULE",
+   "path": "$.evaluation.design"
+  },
+  {
+   "code": "RULE_DUPLICATE_THRESHOLD",
+   "expect": "invalid",
+   "file": "invalid/i35_duplicate_threshold.json",
+   "layer": "CONTRACT_RULE",
+   "path": "$.thresholds"
+  },
+  {
+   "code": "SCHEMA_ENUM",
+   "expect": "invalid",
+   "file": "invalid/i36_unknown_status_label.json",
+   "layer": "SCHEMA",
+   "path": "$.qualification.status_label"
+  },
+  {
+   "code": "SCHEMA_TYPE",
+   "expect": "invalid",
+   "file": "invalid/i37_boolean_as_feature_count.json",
+   "layer": "SCHEMA",
+   "path": "$.features.n"
+  },
+  {
+   "code": "SCHEMA_MINIMUM",
+   "expect": "invalid",
+   "file": "invalid/i38_no_accept_cases.json",
+   "layer": "SCHEMA",
+   "path": "$.golden.cases.accept"
+  },
+  {
+   "code": "SCHEMA_CONST",
+   "expect": "invalid",
+   "file": "invalid/i39_not_attested_in_automatic_mode.json",
+   "layer": "SCHEMA",
+   "path": "$.generated.mode"
+  },
+  {
+   "code": "SCHEMA_ADDITIONAL_PROPERTY",
+   "expect": "invalid",
+   "file": "invalid/i40_extra_key_signatures_output.json",
+   "layer": "SCHEMA",
+   "path": "$.signatures.output.coefficients"
+  },
+  {
+   "code": "SCHEMA_ADDITIONAL_PROPERTY",
+   "expect": "invalid",
+   "file": "invalid/i41_extra_key_golden_tolerance.json",
+   "layer": "SCHEMA",
+   "path": "$.golden.tolerance.note"
+  },
+  {
+   "code": "SCHEMA_ADDITIONAL_PROPERTY",
+   "expect": "invalid",
+   "file": "invalid/i42_extra_key_source_package.json",
+   "layer": "SCHEMA",
+   "path": "$.source.package.path"
+  },
+  {
+   "code": "RULE_HASH_SELF",
+   "expect": "invalid",
+   "file": "invalid/i43_compact_hash_wrong.json",
+   "layer": "CONTRACT_RULE",
+   "path": "$.parameters.hyperparameters_hash"
+  }
+ ],
+ "note": "synthetic values only; every invalid fixture differs from a valid base by one change; codes are this implementation's, path + layer are implementation-neutral",
+ "schema": "xrd.toc-conformance-fixtures.v1",
+ "toc_schema": "xrd.training-output-contract.v1",
+ "toc_schema_sha256": "6764aa1fec84bcf611668c1127c5ff3071ffed577f9bedfaf2b283cb5e9acc93"
+}

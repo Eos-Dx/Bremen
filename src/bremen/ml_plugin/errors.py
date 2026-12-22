@@ -10,6 +10,7 @@ from __future__ import annotations
 __all__ = [
     "ALLOWED_INPUT_LAYOUTS",
     "PluginArtifactError",
+    "PluginContractRejection",
     "PluginError",
     "PluginInputError",
     "PluginReleaseError",
@@ -52,3 +53,29 @@ class PluginInputError(PluginError):
 
     def __init__(self, safe_reason: str = "input_invalid") -> None:
         super().__init__(safe_reason)
+
+
+class PluginContractRejection(PluginError):
+    """Whole-request rejection under a release-bound output contract.
+
+    Carries one contract rejection code (``REJ_*``) and the
+    ``bremen.worker.v1`` typed error code it travels under.  The rejection
+    code is transported in ``result.json`` ``error.details`` (the protocol's
+    seven typed error codes are unchanged).  A rejection never carries any
+    partial output: ``status=error`` results have no payload by contract.
+    """
+
+    code = "CONTRACT_REJECTION"
+
+    def __init__(
+        self,
+        rejection_code: str,
+        *,
+        worker_error_code: str,
+        contract_id: str,
+        safe_reason: str = "",
+    ) -> None:
+        super().__init__(safe_reason or rejection_code)
+        self.rejection_code = rejection_code
+        self.worker_error_code = worker_error_code
+        self.contract_id = contract_id

@@ -1,0 +1,29 @@
+{
+  "schema": "xrd.release-pipeline.target-profile.v1",
+  "note": "Release build target = the Worker image base. Probed from the pinned image (docker run --network none --platform linux/amd64); re-verified against the built Worker image by the worker-validate stage on every run.",
+  "base_image": "python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534",
+  "platform": "linux/amd64",
+  "mirror_tag": "linux_x86_64-cp313",
+  "compatibility": {
+    "python_implementation": "CPython",
+    "python_version": "3.13.18",
+    "abi": "cpython-313-x86_64-linux-gnu",
+    "os": "linux",
+    "arch": "x86_64"
+  },
+  "libc": ["glibc", "2.41"],
+  "wheel_tags": {"interpreter": "cp313", "abi": "cp313", "arch": "x86_64", "glibc_max": [2, 41]},
+  "markers": {
+    "implementation_name": "cpython",
+    "implementation_version": "3.13.18",
+    "os_name": "posix",
+    "platform_machine": "x86_64",
+    "platform_release": "",
+    "platform_system": "Linux",
+    "platform_version": "",
+    "python_full_version": "3.13.18",
+    "platform_python_implementation": "CPython",
+    "python_version": "3.13",
+    "sys_platform": "linux"
+  }
+}

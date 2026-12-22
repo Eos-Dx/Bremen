@@ -1,0 +1,217 @@
+{
+ "dataset": {
+  "aggregate_counts_only": true,
+  "cohort": {
+   "form": "file_bytes",
+   "name": "cohort.json",
+   "sha256": "c108655ebda327c43111015147bb3b4b8a442131731f1ce1e6d69991c7e94eea"
+  },
+  "cohort_id": "SYN-FIXTURE-COHORT",
+  "cohort_version": "1.0.0",
+  "dataset_manifest": {
+   "form": "file_bytes",
+   "name": "dataset_manifest.json",
+   "sha256": "fd4794333175a0e62f43663969ee26a60776d035bc5e3ae0b5e59837d74bcb4b"
+  },
+  "synthetic": true
+ },
+ "evaluation": {
+  "design": "synthetic holdout (fixture)",
+  "metrics": {
+   "holdout.roc_auc": 0.9
+  },
+  "negative_results": [],
+  "record": {
+   "form": "file_bytes",
+   "name": "evaluation.json",
+   "sha256": "2abdb1fc7a062946374e1531cde71187feef53dcd3499c074b7ba975949e9b78"
+  }
+ },
+ "features": {
+  "dtype": "float64",
+  "feature_contract": {
+   "NOT_APPLICABLE": "synthetic fixture features; no feature contract exists"
+  },
+  "feature_set": "SYN.FIXTURE.F8@1",
+  "n": 8,
+  "ordering": {
+   "form": "canonical_json_sorted_v1",
+   "name": "dataset_manifest.json:feature_names",
+   "sha256": "9a375b823b0a5c6b0a5238d0449dc4796a8c373071e6735214e0e677d745b6f9"
+  }
+ },
+ "generated": {
+  "derived_from": [
+   {
+    "form": "file_bytes",
+    "name": "training_spec.json",
+    "sha256": "3d73a8ecae10caf8b849a9a4b5dbca0f2d3572423ebd715ca28f079a216fd187"
+   }
+  ],
+  "generator": "xrd_analysis.training_output_contract",
+  "generator_version": "1.0.0",
+  "mode": "AUTOMATIC_AT_REGISTRATION",
+  "utc": "2026-12-22T00:00:00Z"
+ },
+ "golden": {
+  "block_id": "XRD-FIXTURE-v1",
+  "block_sha256": "bd2a9ca3f7f9fb0dfad792d5d1020001073fea1c28ea271d3a58ec836b30d7f8",
+  "cases": {
+   "accept": 8,
+   "reject": 7,
+   "reject_identity": 1
+  },
+  "grs_file": {
+   "form": "file_bytes",
+   "name": "golden_reference_standard.json",
+   "sha256": "862cd0fe4135fc331bc2d1511392cdccbceacaa21220ad135adc470b6aa76f8a"
+  },
+  "grs_schema": "xrd.golden-reference-standard.v1",
+  "synthetic_only": true,
+  "tolerance": {
+   "decision": "exact",
+   "score_abs": 1e-12
+  }
+ },
+ "model": {
+  "artifact": {
+   "bytes": 4096,
+   "format": "pickle (mlflow.sklearn) of sklearn Pipeline(StandardScaler, PCA, LogisticRegression)",
+   "loader": "mlflow.sklearn",
+   "path_in_model": "model.pkl",
+   "sha256": "8284b3819c782f0a4f90469192fbe3ca8153595c40e96f1f0b2bbe27f020f05e"
+  },
+  "model_family": "sklearn-pipeline",
+  "model_uri": "models:/xrd-fixture-synthetic/3",
+  "registered_name": "xrd-fixture-synthetic",
+  "version": "3"
+ },
+ "output_contract": {
+  "contract_id": "XRD-FIXTURE-OC-1",
+  "hash": {
+   "form": "file_bytes",
+   "name": "output_contract.json",
+   "sha256": "434fba87453ac5069d3e656c060fb949a5a7d8373086ff9fa98106d195b7b8f3"
+  },
+  "schema": "xrd.output-contract.v1"
+ },
+ "parameters": {
+  "hyperparameters": {
+   "model.alpha": 1.0,
+   "model.estimator": "sklearn.linear_model.LogisticRegression",
+   "model.max_iter": 2000,
+   "pca.n_components": 4
+  },
+  "hyperparameters_hash": {
+   "form": "canonical_json_sorted_v1",
+   "sha256": "ce73552596f81e889001f47577b6478fda95dafd2a29aef478ac7d455c26f6c8"
+  }
+ },
+ "preprocessing": {
+  "config": {
+   "form": "file_bytes",
+   "name": "training_spec.json",
+   "sha256": "3d73a8ecae10caf8b849a9a4b5dbca0f2d3572423ebd715ca28f079a216fd187"
+  },
+  "release": "none",
+  "steps": [
+   {
+    "fitted_inside_artifact": true,
+    "name": "scaler"
+   },
+   {
+    "fitted_inside_artifact": true,
+    "name": "pca"
+   }
+  ]
+ },
+ "qualification": {
+  "authorizations": [
+   "FIXTURE-ONLY"
+  ],
+  "clinical_validation": "NOT_CLINICALLY_VALIDATED",
+  "forbidden_contexts": [
+   "any real data",
+   "clinical use"
+  ],
+  "permitted_contexts": [
+   "engineering fixtures"
+  ],
+  "scientific_status": "NOT_A_SCIENTIFIC_EXPERIMENT",
+  "status_label": "ENGINEERING_TEST_ONLY"
+ },
+ "runtime": {
+  "dependency_lock": {
+   "form": "file_bytes",
+   "name": "dependency_lock.json",
+   "sha256": "a79d767f7622cd2d222b23eae07bb7384bc1c73b0e8569222d8e09de65ad7896"
+  },
+  "python_version": "3.12.16",
+  "requirements": [
+   "scikit-learn==1.10.0",
+   "numpy==2.5.5"
+  ]
+ },
+ "schema": "xrd.training-output-contract.v1",
+ "signatures": {
+  "input": {
+   "dtype": "float64",
+   "missing_values": "NOT_ACCEPTED",
+   "shape": [
+    -1,
+    8
+   ],
+   "type": "tensor"
+  },
+  "mlflow_signature_present": true,
+  "output": {
+   "decision_rule": "score >= threshold -> POSITIVE",
+   "score_range": [
+    0.0,
+    1.0
+   ],
+   "score_source": "predict_proba[:, 1]"
+  }
+ },
+ "source": {
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "package": {
+   "name": "xrd-analysis",
+   "version": "0.0.0-fixture"
+  },
+  "repository": "fixture-repository",
+  "worktree_clean": true
+ },
+ "thresholds": [
+  {
+   "access": "READ_ONLY_IDENTITY",
+   "label": "FIXTURE_THRESHOLD",
+   "name": "decision_threshold",
+   "source": "declared in the fixture spec",
+   "value": 0.5
+  },
+  {
+   "access": "READ_ONLY_IDENTITY",
+   "label": "FIXTURE_THRESHOLD",
+   "name": "decision_threshold",
+   "source": "declared in the fixture spec",
+   "value": 0.5
+  }
+ ],
+ "training_run": {
+  "experiment_id": "900",
+  "preregistration": {
+   "form": "file_bytes",
+   "name": "training_spec.json",
+   "sha256": "3d73a8ecae10caf8b849a9a4b5dbca0f2d3572423ebd715ca28f079a216fd187"
+  },
+  "preregistration_id": "XRD-FIXTURE@1.0.0",
+  "record": {
+   "form": "file_bytes",
+   "name": "tracking_record.json",
+   "sha256": "222e702ee1a24b007ec197992ad77918f6850039ef7dcadcee1d44463aabd3aa"
+  },
+  "run_id": "0123456789abcdef0123456789abcdef",
+  "tracking_scope": "loopback-private"
+ }
+}
