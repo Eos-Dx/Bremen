@@ -1,0 +1,50 @@
+name: xrd-release-resolve
+# Reusable stage resolve: calls the Bremen release-pipeline CLI only.
+# The request is pinned: resolve BLOCKS if the resolved artifact, TOC or the
+# running pipeline commit differ from the request.
+on:
+  workflow_call:
+    inputs:
+      run_id:
+        type: string
+        required: true
+      model_uri:
+        type: string
+        required: true
+      request_id:
+        type: string
+        required: true
+      expect_artifact_sha256:
+        type: string
+        required: true
+      expect_toc_sha256:
+        type: string
+        required: true
+      expect_pipeline_commit:
+        type: string
+        required: true
+      binding_root:
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: [self-hosted, xrd-private]
+    timeout-minutes: 120
+    steps:
+      - name: resolve
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          MODEL_URI: ${{ inputs.model_uri }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          EXPECT_ARTIFACT_SHA256: ${{ inputs.expect_artifact_sha256 }}
+          EXPECT_TOC_SHA256: ${{ inputs.expect_toc_sha256 }}
+          EXPECT_PIPELINE_COMMIT: ${{ inputs.expect_pipeline_commit }}
+          BINDING_ROOT: ${{ inputs.binding_root }}
+        run: |
+          cd "$XRD_REPO_ROOT"
+          PYTHONPATH="$XRD_REPO_PYTHONPATH" "$XRD_BREMEN_PYTHON" -m bremen.release_pipeline resolve --run-id "$RUN_ID" --model-uri "$MODEL_URI" --request-id "$REQUEST_ID" --expect-artifact-sha256 "$EXPECT_ARTIFACT_SHA256" --expect-toc-sha256 "$EXPECT_TOC_SHA256" --expect-pipeline-commit "$EXPECT_PIPELINE_COMMIT" ${BINDING_ROOT:+--binding-root "$BINDING_ROOT"}

@@ -1,0 +1,23 @@
+name: xrd-release-build
+# Reusable stage build: calls the Bremen release-pipeline CLI only.
+on:
+  workflow_call:
+    inputs:
+      run_id:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: [self-hosted, xrd-private]
+    timeout-minutes: 120
+    steps:
+      - name: build
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          cd "$XRD_REPO_ROOT"
+          PYTHONPATH="$XRD_REPO_PYTHONPATH" "$XRD_BREMEN_PYTHON" -m bremen.release_pipeline build --run-id "$RUN_ID"

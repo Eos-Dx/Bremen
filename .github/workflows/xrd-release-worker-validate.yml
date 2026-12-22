@@ -1,0 +1,26 @@
+name: xrd-release-worker-validate
+# Reusable stage worker-validate: calls the Bremen release-pipeline CLI only.
+on:
+  workflow_call:
+    inputs:
+      run_id:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  XRD_RUNNER_CAPABILITIES: worker-docker-local
+
+jobs:
+  worker-validate:
+    runs-on: [self-hosted, xrd-private]
+    timeout-minutes: 120
+    steps:
+      - name: worker-validate
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          cd "$XRD_REPO_ROOT"
+          PYTHONPATH="$XRD_REPO_PYTHONPATH" "$XRD_BREMEN_PYTHON" -m bremen.release_pipeline worker-validate --run-id "$RUN_ID"

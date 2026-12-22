@@ -1,0 +1,31 @@
+name: xrd-release-deploy
+# Research-staging deployment of an already PUBLISHED release. Separate from
+# release requests. Requires an owner xrd.deployment-authorization.v1 record;
+# without a matching record the stage BLOCKS (DEPLOYMENT_NOT_AUTHORIZED).
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "pipeline run id of the published release"
+        type: string
+        required: true
+      authorization:
+        description: "path of the owner xrd.deployment-authorization.v1 record"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, xrd-private]
+    timeout-minutes: 30
+    steps:
+      - name: deploy
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          DEPLOY_APPROVAL_RECORD: ${{ inputs.authorization }}
+        run: |
+          cd "$XRD_REPO_ROOT"
+          PYTHONPATH="$XRD_REPO_PYTHONPATH" "$XRD_BREMEN_PYTHON" -m bremen.release_pipeline deploy --run-id "$RUN_ID" --authorization "$DEPLOY_APPROVAL_RECORD"

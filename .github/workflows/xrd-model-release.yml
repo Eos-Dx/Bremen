@@ -1,0 +1,77 @@
+name: xrd-model-release
+# Release REQUEST for one explicit immutable MLflow model version: resolve ->
+# build -> onnx -> qualify -> worker-validate -> publish (private store).
+# Deployment is never part of a request: see xrd-release-deploy.yml, which
+# requires an owner xrd.deployment-authorization.v1 record.
+# The pipeline run id is the request id (one request = one run; idempotent).
+on:
+  workflow_dispatch:
+    inputs:
+      model_uri:
+        description: "models:/<registered_name>/<integer version>"
+        type: string
+        required: true
+      request_id:
+        description: "release request id (also the pipeline run id)"
+        type: string
+        required: true
+      expect_artifact_sha256:
+        description: "artifact sha256 pinned at request time"
+        type: string
+        required: true
+      expect_toc_sha256:
+        description: "training output contract sha256 (file bytes) pinned at request time"
+        type: string
+        required: true
+      expect_pipeline_commit:
+        description: "Bremen pipeline commit pinned at request time"
+        type: string
+        required: true
+      binding_root:
+        description: "optional Git binding root for frozen pre-contract models"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  XRD_RUNNER_CAPABILITIES: worker-docker-local
+
+jobs:
+  resolve:
+    uses: ./.github/workflows/xrd-release-resolve.yml
+    with:
+      run_id: ${{ inputs.request_id }}
+      model_uri: ${{ inputs.model_uri }}
+      request_id: ${{ inputs.request_id }}
+      expect_artifact_sha256: ${{ inputs.expect_artifact_sha256 }}
+      expect_toc_sha256: ${{ inputs.expect_toc_sha256 }}
+      expect_pipeline_commit: ${{ inputs.expect_pipeline_commit }}
+      binding_root: ${{ inputs.binding_root }}
+  build:
+    uses: ./.github/workflows/xrd-release-build.yml
+    with:
+      run_id: ${{ inputs.request_id }}
+    needs: resolve
+  onnx:
+    uses: ./.github/workflows/xrd-release-onnx.yml
+    with:
+      run_id: ${{ inputs.request_id }}
+    needs: build
+  qualify:
+    uses: ./.github/workflows/xrd-release-qualify.yml
+    with:
+      run_id: ${{ inputs.request_id }}
+    needs: onnx
+  worker_validate:
+    uses: ./.github/workflows/xrd-release-worker-validate.yml
+    with:
+      run_id: ${{ inputs.request_id }}
+    needs: qualify
+  publish:
+    uses: ./.github/workflows/xrd-release-publish.yml
+    with:
+      run_id: ${{ inputs.request_id }}
+    needs: worker_validate
