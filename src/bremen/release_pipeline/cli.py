@@ -13,6 +13,8 @@ Commands::
   build | onnx | qualify | worker-validate | publish  --run-id R
   deploy           --run-id R [--namespace research-staging]   (pointer + receipt; no Docker)
   deploy-verify    --run-id R   (Worker image: discovery, install, golden inference, attribution)
+  deploy-and-verify --run-id R --authorization RECORD   (deploy, then deploy-verify always;
+                   PIPELINE_RUN.json deployment_status is VERIFIED only if verification passed)
   rollback         --run-id R --model-id NAME [--to previous|none|<receipt>]
                    [--restore <receipt>] [--smoke --image <image id>]
   run              --run-id R --model-uri ... [--binding-root DIR]   (all stages in order)
@@ -26,10 +28,15 @@ import argparse
 import sys
 import time
 import traceback
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from bremen.release_pipeline.context import PipelineEnv, RunContext, utc_now
+from bremen.release_pipeline.context import (
+    PipelineEnv,
+    RunContext,
+    deployment_status,
+    utc_now,
+)
 from bremen.release_pipeline.errors import StageBlocked, StageError
 
 __all__ = ["main", "run_stage"]
@@ -98,6 +105,27 @@ def run_stage(ctx: RunContext, stage: str, fn: Callable[[], dict[str, Any]], *,
     return EXIT[report["status"]]
 
 
+def deploy_and_verify(ctx: RunContext, stages: Mapping[str, Callable[[], dict[str, Any]]],
+                      *, force: bool = False) -> int:
+    """Deploy, then always verify the deployment.
+
+    The exit code is 0 only when the deployment is VERIFIED; a deployment
+    whose verification failed exits non-zero and is recorded as
+    ``VERIFICATION_FAILED`` in ``PIPELINE_RUN.json``, never as verified.
+    """
+    code = run_stage(ctx, "deploy", stages["deploy"], force=force)
+    if code != 0:
+        return code
+    # Verification always runs after a (re)deploy; never skipped as "already
+    # succeeded", because a new receipt needs its own verification.
+    code = run_stage(ctx, "deploy-verify", stages["deploy-verify"], force=True)
+    status = deployment_status(ctx.read_run_summary().get("stages") or {})
+    print(f"deployment_status: {status}")
+    if status != "VERIFIED":
+        return code or 1
+    return 0
+
+
 def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="python -m bremen.release_pipeline")
     sub = ap.add_subparsers(dest="command", required=True)
@@ -122,10 +150,10 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--reuse-record", default=None,
                    help="prior ONNX export record (reuse instead of re-export; verified by hash)")
     p.add_argument("--reuse-grs-run", default=None, help="prior L5 onnxruntime GRS run JSON")
-    for name in ("deploy", "deploy-verify"):
+    for name in ("deploy", "deploy-verify", "deploy-and-verify"):
         p = add(name)
         p.add_argument("--namespace", default="research-staging")
-        if name == "deploy":
+        if name in ("deploy", "deploy-and-verify"):
             p.add_argument("--authorization", default=None,
                            help="owner xrd.deployment-authorization.v1 record (required)")
     p = add("rollback")
@@ -177,12 +205,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             ctx, namespace=getattr(args, "namespace", "research-staging")),
     }
     if args.command == "run":
-        for stage in ("resolve", "build", "onnx", "qualify", "worker-validate", "publish",
-                      "deploy", "deploy-verify"):
+        for stage in ("resolve", "build", "onnx", "qualify", "worker-validate", "publish"):
             code = run_stage(ctx, stage, stages[stage], force=args.force)
             if code != 0:
                 return code
-        return 0
+        return deploy_and_verify(ctx, stages, force=args.force)
+    if args.command == "deploy-and-verify":
+        return deploy_and_verify(ctx, stages, force=args.force)
     if args.command == "rollback":
         return run_stage(ctx, "rollback", lambda: deploy.rollback_stage(
             ctx, model_id=args.model_id, to=args.to, namespace=args.namespace,

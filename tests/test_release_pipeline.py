@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
+import subprocess
 import zipfile
 from functools import partial
 from pathlib import Path
@@ -307,8 +309,13 @@ def pipeline(tmp_path, monkeypatch):
            "XRD_DEPLOY_ROOT": str(tmp_path / "deploy"), "XRD_RUNNER_ID": "test-runner",
            "XRD_MLFLOW_URI": "http://127.0.0.1:1", "XRD_MLFLOW_PYTHON": "unused",
            "XRD_ONNX_PYTHON": "unused", "XRD_WORKFLOW_RUN_ID": "wf-1"}
+    keys = _signing_keys(tmp_path / "keys")
+    env["XRD_DEPLOY_ALLOWED_SIGNERS"] = str(keys["allowed_signers"])
+    env["XRD_TEST_OWNER_KEY"] = str(keys["owner"])  # read only by the test helper _authz
     for k, v in env.items():
         monkeypatch.setenv(k, v)
+    # tmp files are not root-owned; the ownership rule has its own tests below.
+    monkeypatch.setattr(deploy, "_owner_controlled", lambda path: True)
     _seed_mirror(tmp_path / "store" / "wheelhouse" / "linux_x86_64-cp313")
     monkeypatch.setattr(resolve, "_mlflow_read", _fake_mlflow(models))
 
@@ -321,7 +328,7 @@ def pipeline(tmp_path, monkeypatch):
                 "worktree_clean_for_snapshot_paths": True, "snapshot_paths": list(paths)}
 
     monkeypatch.setattr(build_mod, "source_snapshot", snapshot)
-    return {"models": models, "binding_root": binding_root, "tmp": tmp_path}
+    return {"models": models, "binding_root": binding_root, "tmp": tmp_path, "keys": keys}
 
 
 def _ctx(run_id: str, uri: str = "") -> RunContext:
@@ -495,8 +502,39 @@ def test_build_blocks_when_mirror_lacks_transitive(pipeline):
     assert report["reason_code"] == "DEPENDENCY_CLOSURE_UNRESOLVED" and "narwhals" in report["detail"]
 
 
-def _authz(ctx: RunContext, **override: Any) -> str:
-    """A TEST-ONLY authorization record in the test's tmp dir (never a real one)."""
+SIGNING_NAMESPACE = "xrd-deployment-authorization"
+_REAL_OWNER_CONTROLLED = deploy._owner_controlled  # captured before any fixture patch
+needs_ssh_keygen = pytest.mark.skipif(shutil.which("ssh-keygen") is None,
+                                      reason="ssh-keygen (OpenSSH >= 8.1) required")
+
+
+def _signing_keys(root: Path) -> dict[str, Path]:
+    """Throwaway TEST-ONLY keys: an 'owner' key listed in the allowed-signers
+    file, and a 'controller' key that is not."""
+    root.mkdir(parents=True, exist_ok=True)
+    keys = {}
+    for name in ("owner", "controller"):
+        key = root / name
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", f"test-{name}",
+                        "-f", str(key)], check=True, capture_output=True)
+        keys[name] = key
+    pub = (root / "owner.pub").read_text().split()
+    signers = root / "allowed_signers"
+    signers.write_text(f'pytest namespaces="{SIGNING_NAMESPACE}" {pub[0]} {pub[1]}\n')
+    keys["allowed_signers"] = signers
+    return keys
+
+
+def _sign(record_path: Path, key: Path) -> None:
+    sig = record_path.with_name(record_path.name + ".sig")
+    sig.unlink(missing_ok=True)
+    subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", str(key), "-n", SIGNING_NAMESPACE,
+                    str(record_path)], check=True, capture_output=True)
+
+
+def _authz(ctx: RunContext, *, signer: str | None = "owner", **override: Any) -> str:
+    """A TEST-ONLY authorization record in the test's tmp dir (never a real one),
+    signed by the test owner key unless ``signer`` says otherwise."""
     publish = ctx.load_stage_report("publish")
     statement = "test fixture authorization (synthetic engineering test only)"
     record = {"schema": "xrd.deployment-authorization.v1", "model_uri": ctx.model_uri,
@@ -506,6 +544,10 @@ def _authz(ctx: RunContext, **override: Any) -> str:
     record.update(override)
     path = ctx.run_dir / f"authz-{_sha(_c(record))[:12]}.json"
     path.write_text(json.dumps(record))
+    if signer == "owner":
+        _sign(path, Path(os.environ["XRD_TEST_OWNER_KEY"]))
+    elif signer is not None:
+        _sign(path, Path(signer))
     return str(path)
 
 
@@ -846,3 +888,179 @@ def test_multi_row_expectation_follows_contract_aggregation(pipeline, aggregatio
         assert len(expected["measurement_scores"]) == 3 and "median" in expected
     else:
         assert expected == {"refused": "aggregation_not_declared"}
+
+
+# ---------------------------------------------------------------------------
+# Owner deployment authorization: only an owner-signed record is accepted
+# ---------------------------------------------------------------------------
+
+
+def _published(pipeline, key="B"):
+    run = _run_model(pipeline, key, [])
+    ctx = run["ctx"]
+    _fake_downstream(ctx)
+    assert cli.run_stage(ctx, "publish", partial(deploy.publish_stage, ctx)) == 0
+    return ctx
+
+
+def _deploy_reason(ctx, record) -> tuple[int, str | None, str]:
+    code = cli.run_stage(ctx, "deploy", partial(deploy.deploy_stage, ctx, authorization=record))
+    report = ctx.load_stage_report("deploy", require_success=False)
+    return code, report.get("reason_code"), report.get("detail") or ""
+
+
+@needs_ssh_keygen
+def test_controller_cannot_self_approve_with_unsigned_record(pipeline):
+    """A well-formed record a controller writes itself (all fields correct) is refused."""
+    ctx = _published(pipeline)
+    code, reason, detail = _deploy_reason(ctx, _authz(ctx, signer=None))
+    assert (code, reason) == (2, "DEPLOYMENT_NOT_AUTHORIZED") and "not signed" in detail
+    assert not (pipeline["tmp"] / "deploy").exists()
+
+
+@needs_ssh_keygen
+def test_controller_cannot_self_approve_with_its_own_key(pipeline):
+    ctx = _published(pipeline)
+    record = _authz(ctx, signer=str(pipeline["keys"]["controller"]))
+    code, reason, detail = _deploy_reason(ctx, record)
+    assert (code, reason) == (2, "DEPLOYMENT_NOT_AUTHORIZED") and "signature invalid" in detail
+    assert not (pipeline["tmp"] / "deploy").exists()
+
+
+@needs_ssh_keygen
+def test_controller_cannot_claim_another_issuer(pipeline):
+    """Owner key, but the record names a principal the key is not listed for."""
+    ctx = _published(pipeline)
+    code, reason, _ = _deploy_reason(ctx, _authz(ctx, issuer="release-controller"))
+    assert (code, reason) == (2, "DEPLOYMENT_NOT_AUTHORIZED")
+
+
+@needs_ssh_keygen
+def test_owner_signature_is_bound_to_the_record_bytes(pipeline):
+    ctx = _published(pipeline)
+    record = Path(_authz(ctx))
+    data = json.loads(record.read_text())
+    data["statement"] = "edited after signing"
+    data["statement_sha256"] = _sha(data["statement"].encode())
+    record.write_text(json.dumps(data))  # the owner's .sig now covers other bytes
+    code, reason, detail = _deploy_reason(ctx, str(record))
+    assert (code, reason) == (2, "DEPLOYMENT_NOT_AUTHORIZED") and "signature invalid" in detail
+
+
+@needs_ssh_keygen
+def test_trust_anchor_must_come_from_the_runner_and_be_owner_controlled(pipeline, monkeypatch):
+    ctx = _published(pipeline)
+    record = _authz(ctx)
+    # 1. no trust anchor configured -> refused
+    monkeypatch.setenv("XRD_DEPLOY_ALLOWED_SIGNERS", "")
+    code, reason, detail = _deploy_reason(_ctx(ctx.run_id, ctx.model_uri), record)
+    assert (code, reason) == (2, "DEPLOYMENT_NOT_AUTHORIZED") and "trust anchor" in detail
+    # 2. a controller writes its own allowed-signers file (user-owned) listing
+    #    its own key, and signs with it -> refused: the anchor is not root-owned
+    monkeypatch.setattr(deploy, "_owner_controlled", _REAL_OWNER_CONTROLLED)
+    pub = (pipeline["keys"]["controller"].with_suffix(".pub")).read_text().split()
+    forged = pipeline["tmp"] / "forged_allowed_signers"
+    forged.write_text(f'pytest namespaces="{SIGNING_NAMESPACE}" {pub[0]} {pub[1]}\n')
+    monkeypatch.setenv("XRD_DEPLOY_ALLOWED_SIGNERS", str(forged))
+    forged_record = _authz(ctx, signer=str(pipeline["keys"]["controller"]))
+    code, reason, detail = _deploy_reason(_ctx(ctx.run_id, ctx.model_uri), forged_record)
+    assert (code, reason) == (2, "DEPLOYMENT_NOT_AUTHORIZED") and "owner-controlled" in detail
+    assert not (pipeline["tmp"] / "deploy").exists()
+
+
+def test_owner_controlled_requires_root_owned_unwritable_path(tmp_path):
+    user_file = tmp_path / "allowed_signers"
+    user_file.write_text("x\n")
+    assert deploy._owner_controlled(user_file) is False
+    assert deploy._owner_controlled(tmp_path / "missing") is False
+    root_file = Path("/etc/hosts")
+    if root_file.exists() and root_file.resolve().stat().st_uid == 0:
+        assert deploy._owner_controlled(root_file) is True
+
+
+@needs_ssh_keygen
+def test_owner_signed_record_deploys_and_receipt_names_the_signer(pipeline):
+    ctx = _published(pipeline)
+    assert cli.run_stage(ctx, "deploy", partial(deploy.deploy_stage, ctx,
+                                                authorization=_authz(ctx))) == 0
+    authz = ctx.load_stage_report("deploy")
+    receipt = read_json(pipeline["tmp"] / "deploy" / "research-staging" / "receipts"
+                        / f"{authz['results']['receipt_sha256']}.json")
+    assert receipt["authorization"]["signer_key_fingerprint"].startswith("SHA256:")
+    assert receipt["authorization"]["signature_namespace"] == SIGNING_NAMESPACE
+
+
+def test_pipeline_never_signs_authorizations():
+    signing_call = re.compile(r"""["']-Y["']\s*,\s*["']sign["']""")
+    for path in PKG.rglob("*.py"):
+        assert not signing_call.search(path.read_text()), path.name
+
+
+# ---------------------------------------------------------------------------
+# Deployment is reported VERIFIED only after deploy-verify succeeds
+# ---------------------------------------------------------------------------
+
+
+def _fake_smoke(ok: bool):
+    def smoke(ctx, root, receipt, *, image, platform, workdir):
+        return {"raw": {"synthetic": True}, "checks": {"golden_inference": ok},
+                "attribution": {}, "discovery": {}, "install_seconds": 0.0,
+                "golden": {"passed": int(ok), "total": 1}}
+    return smoke
+
+
+def _cli_stages(ctx, record):
+    return {"deploy": partial(deploy.deploy_stage, ctx, authorization=record),
+            "deploy-verify": partial(deploy.deploy_verify_stage, ctx)}
+
+
+@needs_ssh_keygen
+def test_deploy_and_verify_reports_verified_only_after_verification(pipeline, monkeypatch):
+    ctx = _published(pipeline)
+    monkeypatch.setattr(deploy, "_smoke", _fake_smoke(True))
+    assert cli.deploy_and_verify(ctx, _cli_stages(ctx, _authz(ctx))) == 0
+    summary = ctx.read_run_summary()
+    assert summary["deployment_status"] == "VERIFIED" and summary["outcome"] == "SUCCEEDED"
+
+
+@needs_ssh_keygen
+def test_failed_verification_is_never_reported_as_verified(pipeline, monkeypatch):
+    ctx = _published(pipeline)
+    monkeypatch.setattr(deploy, "_smoke", _fake_smoke(False))
+    assert cli.deploy_and_verify(ctx, _cli_stages(ctx, _authz(ctx))) == 1
+    summary = ctx.read_run_summary()
+    assert summary["deployment_status"] == "VERIFICATION_FAILED"
+    assert summary["outcome"] == "FAILED"
+    assert ctx.load_stage_report("deploy-verify", require_success=False)["reason_code"] == \
+        "DEPLOY_VERIFY_FAILED"
+
+
+@needs_ssh_keygen
+def test_deploy_without_verification_is_unverified(pipeline):
+    ctx = _published(pipeline)
+    assert cli.run_stage(ctx, "deploy", partial(deploy.deploy_stage, ctx,
+                                                authorization=_authz(ctx))) == 0
+    assert ctx.read_run_summary()["deployment_status"] == "DEPLOYED_UNVERIFIED"
+
+
+@pytest.mark.parametrize(("stages", "expected"), [
+    ({}, None),
+    ({"deploy": {"status": "blocked"}}, None),
+    ({"deploy": {"status": "succeeded", "receipt_sha256": "a"}}, "DEPLOYED_UNVERIFIED"),
+    ({"deploy": {"status": "succeeded", "receipt_sha256": "a"},
+      "deploy-verify": {"status": "failed", "receipt_sha256": "a"}}, "VERIFICATION_FAILED"),
+    ({"deploy": {"status": "succeeded", "receipt_sha256": "b"},
+      "deploy-verify": {"status": "succeeded", "receipt_sha256": "a"}}, "DEPLOYED_UNVERIFIED"),
+    ({"deploy": {"status": "succeeded", "receipt_sha256": "a"},
+      "deploy-verify": {"status": "succeeded", "receipt_sha256": "a"}}, "VERIFIED"),
+])
+def test_deployment_status_rules(stages, expected):
+    from bremen.release_pipeline.context import deployment_status
+
+    assert deployment_status(stages) == expected
+
+
+def test_deploy_workflow_always_verifies():
+    text = (REPO / ".github" / "workflows" / "xrd-release-deploy.yml").read_text()
+    assert "bremen.release_pipeline deploy-and-verify " in text
+    assert "bremen.release_pipeline deploy " not in text

@@ -63,6 +63,9 @@ ENV_VARS = (
     "XRD_ONNX_PYTHON",
     "XRD_MLFLOW_PYTHON",
     "XRD_RUNNER_ID",
+    # Owner trust anchor for deployment authorizations (an OpenSSH
+    # allowed-signers file); set by the runner profile, never by a caller.
+    "XRD_DEPLOY_ALLOWED_SIGNERS",
 )
 _RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _FORBIDDEN_EVENT_KEYS = frozenset({"path", "paths", "logged_model_id", "patient_id"})
@@ -103,6 +106,26 @@ def write_json(path: str | os.PathLike[str], data: Any) -> str:
 def read_json(path: str | os.PathLike[str]) -> Any:
     with open(path, "r", encoding="utf-8") as stream:
         return json.load(stream)
+
+
+def deployment_status(stages: Mapping[str, Any]) -> str | None:
+    """Deployment status of a run, derived only from its stage records.
+
+    ``VERIFIED`` only when ``deploy-verify`` succeeded for exactly the
+    receipt the latest ``deploy`` produced.  A deployment that has not been
+    verified, or whose verification failed, is never reported as verified.
+    """
+    deploy = stages.get("deploy") or {}
+    if deploy.get("status") != "succeeded":
+        return None
+    verify = stages.get("deploy-verify") or {}
+    if not verify:
+        return "DEPLOYED_UNVERIFIED"
+    if verify.get("status") != "succeeded":
+        return "VERIFICATION_FAILED"
+    if verify.get("receipt_sha256") != deploy.get("receipt_sha256"):
+        return "DEPLOYED_UNVERIFIED"  # verified an earlier receipt, not this one
+    return "VERIFIED"
 
 
 @dataclass(frozen=True)
@@ -268,6 +291,9 @@ class RunContext:
             "report_sha256": digest,
             "finished_utc": body.get("finished_utc"),
         }
+        results = body.get("results") if isinstance(body.get("results"), dict) else {}
+        if stage in ("deploy", "deploy-verify") and results.get("receipt_sha256"):
+            summary["stages"][stage]["receipt_sha256"] = results["receipt_sha256"]
         for key in ("release_id", "manifest_sha256", "request_id"):
             if body.get(key):
                 summary[key] = body[key]
@@ -281,6 +307,11 @@ class RunContext:
             else "SUCCEEDED"
         )
         summary["stages_completed"] = sorted(summary["stages"])
+        deployment = deployment_status(summary["stages"])
+        if deployment:
+            summary["deployment_status"] = deployment
+        else:
+            summary.pop("deployment_status", None)
         summary["updated_utc"] = utc_now()
         chain = hashlib.sha256()
         for name in sorted(summary["stages"]):

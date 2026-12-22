@@ -32,6 +32,8 @@ import json
 import os
 import re
 import shutil
+import stat
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -332,25 +334,101 @@ def _smoke(ctx: RunContext, root: Path, receipt: dict[str, Any], *, image: str,
 
 
 AUTHORIZATION_SCHEMA = "xrd.deployment-authorization.v1"
+#: OpenSSH signature namespace of owner deployment authorizations
+#: (``ssh-keygen -Y sign -n xrd-deployment-authorization``).
+AUTHORIZATION_SIGNATURE_NAMESPACE = "xrd-deployment-authorization"
+ALLOWED_SIGNERS_ENV = "XRD_DEPLOY_ALLOWED_SIGNERS"
 _HEX64 = re.compile(r"[0-9a-f]{64}")
+_ISSUER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9@._+-]{0,127}$")
+_KEY_FINGERPRINT = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
+
+
+def _not_authorized(detail: str) -> StageBlocked:
+    return StageBlocked("DEPLOYMENT_NOT_AUTHORIZED", detail)
+
+
+def _owner_controlled(path: Path) -> bool:
+    """True when the resolved file and every parent directory are owned by
+    root and writable by nobody else, so no unprivileged process (the
+    pipeline, the runner, a release controller) can create, replace or edit
+    the trust anchor."""
+    try:
+        resolved = path.resolve(strict=True)
+        for node in (resolved, *resolved.parents):
+            info = node.stat()
+            if info.st_uid != 0 or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+                return False
+    except (OSError, RuntimeError):
+        return False
+    return True
+
+
+def _load_trust_anchor(allowed_signers: str | None) -> Path:
+    if not allowed_signers:
+        raise _not_authorized(f"no owner trust anchor configured ({ALLOWED_SIGNERS_ENV})")
+    signers = Path(allowed_signers)
+    if not signers.is_absolute() or not signers.is_file():
+        raise _not_authorized("owner trust anchor is not an absolute path to a file")
+    if not _owner_controlled(signers):
+        raise _not_authorized("owner trust anchor is not owner-controlled "
+                              "(file and parents must be root-owned, not group/world-writable)")
+    return signers
+
+
+def verify_owner_signature(record_bytes: bytes, signature: Path, *, issuer: str,
+                           allowed_signers: Path) -> str:
+    """Verify an OpenSSH signature over the exact record bytes.
+
+    The signing key must be listed for ``issuer`` in the owner's
+    allowed-signers file under the deployment-authorization namespace.
+    Returns the verified key fingerprint.  Any failure BLOCKS.
+    """
+    if not _ISSUER.fullmatch(issuer):
+        raise _not_authorized("issuer is not a valid signer principal")
+    if not signature.is_file():
+        raise _not_authorized("authorization record is not signed by the owner")
+    keygen = shutil.which("ssh-keygen")
+    if not keygen:
+        raise _not_authorized("ssh-keygen unavailable: owner signature cannot be verified")
+    try:
+        proc = subprocess.run(  # fixed argv, no shell
+            [keygen, "-Y", "verify", "-f", str(allowed_signers), "-I", issuer,
+             "-n", AUTHORIZATION_SIGNATURE_NAMESPACE, "-s", str(signature)],
+            input=record_bytes, capture_output=True, timeout=30, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise _not_authorized("owner signature verification could not run") from None
+    found = _KEY_FINGERPRINT.search(proc.stdout.decode("utf-8", "replace"))
+    if proc.returncode != 0 or not found:
+        raise _not_authorized("owner signature invalid for this record and issuer")
+    return found.group(0)
 
 
 def check_authorization(path: str | None, *, model_uri: str, manifest_sha256: str,
-                        environment: str) -> dict[str, Any]:
+                        environment: str, allowed_signers: str | None = None) -> dict[str, Any]:
     """Owner deployment authorization gate (``xrd.deployment-authorization.v1``).
 
     The record must name exactly this immutable model version, this release
-    digest and this environment, carry an issuer and a statement hash.  The
-    pipeline never creates such a record; without a matching one the deploy
-    stage BLOCKS with ``DEPLOYMENT_NOT_AUTHORIZED`` before writing anything.
+    digest and this environment, carry an issuer and a statement hash, AND be
+    signed by the owner: an OpenSSH signature (``<record>.sig``, namespace
+    ``xrd-deployment-authorization``) by a key listed for that issuer in the
+    owner's allowed-signers file.  That trust anchor comes from the runner
+    environment (``XRD_DEPLOY_ALLOWED_SIGNERS``), never from the request, and
+    must be root-owned so no unprivileged process can add its own key.  A
+    caller that can write files but does not hold an owner signing key (for
+    example a release controller) therefore cannot produce an approval.  The
+    pipeline never creates or signs such a record; without a matching one the
+    deploy stage BLOCKS with ``DEPLOYMENT_NOT_AUTHORIZED`` before writing
+    anything.
     """
     if not path:
-        raise StageBlocked("DEPLOYMENT_NOT_AUTHORIZED", "no --authorization record supplied")
+        raise _not_authorized("no --authorization record supplied")
     file = Path(path)
     try:
-        record = json.loads(file.read_bytes())
+        record_bytes = file.read_bytes()
+        record = json.loads(record_bytes)
     except (OSError, ValueError):
-        raise StageBlocked("DEPLOYMENT_NOT_AUTHORIZED", "authorization record unreadable") from None
+        raise _not_authorized("authorization record unreadable") from None
     statement = record.get("statement") if isinstance(record, dict) else None
     checks = {
         "schema": isinstance(record, dict) and record.get("schema") == AUTHORIZATION_SCHEMA,
@@ -365,11 +443,17 @@ def check_authorization(path: str | None, *, model_uri: str, manifest_sha256: st
              == record["statement_sha256"]),
     }
     if not all(checks.values()):
-        raise StageBlocked("DEPLOYMENT_NOT_AUTHORIZED",
-                           "authorization record does not match: "
-                           + ",".join(k for k, v in checks.items() if not v))
-    return {"authorization_sha256": sha256_file(file), "issuer": record["issuer"],
-            "statement_sha256": record["statement_sha256"], "environment": environment}
+        raise _not_authorized("authorization record does not match: "
+                              + ",".join(k for k, v in checks.items() if not v))
+    signers = _load_trust_anchor(allowed_signers)
+    fingerprint = verify_owner_signature(
+        record_bytes, file.with_name(file.name + ".sig"), issuer=record["issuer"],
+        allowed_signers=signers,
+    )
+    return {"authorization_sha256": hashlib.sha256(record_bytes).hexdigest(),
+            "issuer": record["issuer"], "statement_sha256": record["statement_sha256"],
+            "environment": environment, "signer_key_fingerprint": fingerprint,
+            "signature_namespace": AUTHORIZATION_SIGNATURE_NAMESPACE}
 
 
 def deploy_stage(ctx: RunContext, *, namespace: str = NAMESPACE,
@@ -384,7 +468,8 @@ def deploy_stage(ctx: RunContext, *, namespace: str = NAMESPACE,
     ctx.release_id, ctx.manifest_sha256 = publish["release_id"], publish["manifest_sha256"]
     # Gate first: nothing is written under the deploy root without a match.
     authz = check_authorization(authorization, model_uri=resolved["model_uri"],
-                                manifest_sha256=publish["manifest_sha256"], environment=namespace)
+                                manifest_sha256=publish["manifest_sha256"], environment=namespace,
+                                allowed_signers=ctx.env.get(ALLOWED_SIGNERS_ENV))
     root = _ns_root(ctx, namespace)
     worker = ctx.load_stage_report("worker-validate")
     ctx.release_id, ctx.manifest_sha256 = publish["release_id"], publish["manifest_sha256"]

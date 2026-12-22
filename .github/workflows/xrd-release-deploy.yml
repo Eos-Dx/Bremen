@@ -1,7 +1,9 @@
 name: xrd-release-deploy
 # Research-staging deployment of an already PUBLISHED release. Separate from
-# release requests. Requires an owner xrd.deployment-authorization.v1 record;
-# without a matching record the stage BLOCKS (DEPLOYMENT_NOT_AUTHORIZED).
+# release requests. Requires an owner xrd.deployment-authorization.v1 record
+# signed by the owner (<record>.sig, verified against the runner's root-owned
+# XRD_DEPLOY_ALLOWED_SIGNERS); otherwise the stage BLOCKS
+# (DEPLOYMENT_NOT_AUTHORIZED). deploy-verify always runs after deploy.
 on:
   workflow_dispatch:
     inputs:
@@ -22,10 +24,12 @@ jobs:
     runs-on: [self-hosted, xrd-private]
     timeout-minutes: 30
     steps:
-      - name: deploy
+      # deploy, then deploy-verify, always together: the step (and the job)
+      # succeeds only when PIPELINE_RUN.json deployment_status is VERIFIED.
+      - name: deploy-and-verify
         env:
           RUN_ID: ${{ inputs.run_id }}
           DEPLOY_APPROVAL_RECORD: ${{ inputs.authorization }}
         run: |
           cd "$XRD_REPO_ROOT"
-          PYTHONPATH="$XRD_REPO_PYTHONPATH" "$XRD_BREMEN_PYTHON" -m bremen.release_pipeline deploy --run-id "$RUN_ID" --authorization "$DEPLOY_APPROVAL_RECORD"
+          PYTHONPATH="$XRD_REPO_PYTHONPATH" "$XRD_BREMEN_PYTHON" -m bremen.release_pipeline deploy-and-verify --run-id "$RUN_ID" --authorization "$DEPLOY_APPROVAL_RECORD"
