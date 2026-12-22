@@ -1,0 +1,26 @@
+# XRD release pipeline — Bremen Worker validation image (local only; never pushed).
+#
+# Model-agnostic: contains only the Bremen source at the pipeline commit
+# (Harness side: ReleaseCache + SubprocessRuntime + the generic in-container
+# driver bremen.release_pipeline.l6_driver).  No model bytes and no third-party
+# Python packages are baked in: each release's Worker environment is created
+# at run time by ReleaseCache from the release's own hash-locked offline
+# wheelhouse.  The base image (pinned by digest, linux/amd64) is also the
+# release build target probed by the build stage (compatibility block and
+# dependency-closure resolution).
+#
+# Build context: `git archive <commit> src tools/release_pipeline` (the
+# worker-validate stage builds it; nothing is pushed, no registry login).
+FROM python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PIP_NO_INPUT=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 HOME=/tmp PYTHONPATH=/app/src
+
+WORKDIR /app
+COPY src/ /app/src/
+
+RUN useradd --system --no-create-home --shell /sbin/nologin bremen
+USER bremen
+
+ENTRYPOINT ["python", "-m", "bremen.release_pipeline.l6_driver"]

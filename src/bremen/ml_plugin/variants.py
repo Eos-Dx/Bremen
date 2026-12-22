@@ -12,16 +12,21 @@ treated as interchangeable.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import SimpleNamespace
-from typing import Any, Mapping
+from typing import Any
 
 from bremen.ml_plugin.errors import PluginArtifactError, PluginReleaseError
 
 __all__ = [
-    "ArtifactEntry",
+    "CONTRACT_FEATURE_VECTOR_VARIANT",
     "VARIANTS",
+    "ArtifactEntry",
     "VariantSpec",
+    "contract_pins",
+    "contract_variant_spec",
+    "load_feature_vector_runtime",
     "load_runtime",
     "variant_spec",
 ]
@@ -137,11 +142,103 @@ VARIANTS: dict[str, VariantSpec] = {
 }
 
 
+#: Model-agnostic variant: every model-specific value (identity, feature
+#: count, dtype, threshold, rejection codes, status labels) comes from the
+#: release's own manifest-pinned ``configs/runtime.json`` ``feature_vector``
+#: block and output contract.  Releases are produced by
+#: ``bremen.release_pipeline`` from the XRD Training Output Contract.
+CONTRACT_FEATURE_VECTOR_VARIANT = "contract-feature-vector"
+
+
+def contract_variant_spec(config: Any) -> VariantSpec:
+    """Derive the variant spec of a contract-driven release from its config."""
+    from bremen.ml_plugin.feature_vector import pins_from_runtime_block
+
+    pins = pins_from_runtime_block(config.feature_vector)
+    block = config.feature_vector
+    workflow_id = block.get("workflow_id")
+    artifact_type = block.get("artifact_type")
+    if not isinstance(workflow_id, str) or not workflow_id:
+        raise PluginReleaseError("feature_vector_config_invalid")
+    if not isinstance(artifact_type, str) or not artifact_type:
+        raise PluginReleaseError("feature_vector_config_invalid")
+    return VariantSpec(
+        key=CONTRACT_FEATURE_VECTOR_VARIANT,
+        release_id=config.release_id,
+        workflow_id=workflow_id,
+        runtime_kind="contract_feature_vector",
+        model_id=pins.registered_model,
+        model_version=pins.model_version,
+        feature_schema_version=pins.feature_set,
+        artifact_type=artifact_type,
+        artifact_filename=config.artifact_relative_path.rsplit("/", 1)[-1],
+        artifact_checksum=pins.estimator_sha256,
+        requires_raw_container=False,
+        preprocessing_release="none",
+        threshold_source=f"{pins.contract_id}:threshold.value (READ_ONLY_IDENTITY)",
+        notes=pins.notes,
+    )
+
+
 def variant_spec(key: str) -> VariantSpec:
     try:
         return VARIANTS[key]
     except KeyError:
         raise PluginReleaseError("unknown_variant") from None
+
+
+def _contract_pins_by_variant() -> dict[str, Any]:
+    """Code-pinned feature-vector variants (none in this repository).
+
+    Feature-vector models are delivered as contract-driven releases; their
+    pins come from the release itself (``contract_variant_spec``).
+    """
+    return {}
+
+
+def contract_pins(spec: VariantSpec) -> Any:
+    pins = _contract_pins_by_variant().get(spec.key)
+    if pins is None:
+        raise PluginReleaseError("contract_pins_missing")
+    if (
+        pins.estimator_sha256 != spec.artifact_checksum
+        or pins.registered_model != spec.model_id
+        or pins.model_version != spec.model_version
+    ):
+        raise PluginReleaseError("contract_pins_inconsistent")
+    return pins
+
+
+def runtime_pins(spec: VariantSpec, config: Any) -> Any:
+    """Contract pins for a feature-vector release (legacy or contract-driven)."""
+    if spec.runtime_kind == "contract_feature_vector":
+        from bremen.ml_plugin.feature_vector import pins_from_runtime_block
+
+        return pins_from_runtime_block(config.feature_vector)
+    return contract_pins(spec)
+
+
+def load_feature_vector_runtime(spec: VariantSpec, config: Any) -> Any:
+    """Construct the contract-validated runtime for a feature-vector release.
+
+    Status and contract identity are verified before the checksum-verified
+    artifact is deserialized (see ``bremen.ml_plugin.feature_vector``).
+    """
+    if spec.runtime_kind not in ("feature_vector", "contract_feature_vector"):
+        raise PluginReleaseError("unknown_runtime_kind")
+    if not config.output_contract_relative_path:
+        raise PluginReleaseError("output_contract_missing")
+    from bremen.ml_plugin.feature_vector import FeatureVectorRuntime
+
+    return FeatureVectorRuntime.from_release(
+        pins=runtime_pins(spec, config),
+        workflow_id=spec.workflow_id,
+        model_id=spec.model_id,
+        artifact_path=config.artifact_path,
+        artifact_sha256=config.artifact_sha256,
+        contract_path=config.output_contract_path,
+        status_label=config.status_label,
+    )
 
 
 class ArtifactEntry:
@@ -219,6 +316,11 @@ def load_runtime(
         from bremen.model_packages.aramina_v0213 import AraminaRuntime
 
         return AraminaRuntime(entry=entry)
+
+    if spec.runtime_kind in ("feature_vector", "contract_feature_vector"):
+        # Needs the release config (status label + output contract); see
+        # ``load_feature_vector_runtime``.
+        raise PluginReleaseError("feature_vector_requires_release_config")
 
     raise PluginReleaseError("unknown_runtime_kind")
 

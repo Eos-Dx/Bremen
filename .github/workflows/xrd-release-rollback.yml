@@ -1,0 +1,35 @@
+name: xrd-release-rollback
+# Research-staging rollback: previous receipt, none, or restore a receipt.
+on:
+  workflow_dispatch:
+    inputs:
+      model_id:
+        type: string
+        required: true
+      to:
+        description: "previous | none"
+        type: string
+        required: false
+        default: "previous"
+      restore:
+        description: "receipt sha256 to restore (optional)"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    runs-on: [self-hosted, xrd-private]
+    timeout-minutes: 120
+    steps:
+      - name: rollback
+        env:
+          MODEL_ID: ${{ inputs.model_id }}
+          ROLLBACK_TO: ${{ inputs.to }}
+          RESTORE: ${{ inputs.restore }}
+        run: |
+          cd "$XRD_REPO_ROOT"
+          PYTHONPATH="$XRD_REPO_PYTHONPATH" "$XRD_BREMEN_PYTHON" -m bremen.release_pipeline rollback --run-id "rollback-$XRD_RUN_ID" --model-id "$MODEL_ID" --to "$ROLLBACK_TO" ${RESTORE:+--restore "$RESTORE"}

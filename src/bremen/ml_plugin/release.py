@@ -20,8 +20,9 @@ import hashlib
 import json
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Mapping
+from typing import Any
 
 from bremen.ml_plugin.errors import PluginReleaseError
 
@@ -32,8 +33,10 @@ __all__ = [
     "ReleaseConfig",
     "apply_feature_library_backend",
     "apply_preprocessing_environment",
+    "file_sha256",
     "load_release_config",
     "manifest_digest",
+    "manifest_file_digests",
 ]
 
 RUNTIME_CONFIG_SCHEMA = "bremen.ml-plugin.runtime.v1"
@@ -76,6 +79,19 @@ class ReleaseConfig:
     preprocessing_environment: Mapping[str, str] = field(default_factory=dict)
     manifest_sha256: str = ""
     feature_library_backend: str = ""
+    #: Optional (additive): release status label and the release-relative
+    #: output-contract file for contract-bound feature-vector releases.
+    #: Absent for the five IR-03 releases, which remain valid unchanged.
+    status_label: str = ""
+    output_contract_relative_path: str = ""
+    #: Optional (additive): contract-driven feature-vector pins
+    #: (``bremen.contract-feature-vector.v1``) for releases built by the
+    #: model-agnostic release pipeline.  Empty for every other release.
+    feature_vector: Mapping[str, Any] = field(default_factory=dict)
+
+    @property
+    def output_contract_path(self) -> str:
+        return _safe_join(self.release_dir, self.output_contract_relative_path)
 
     @property
     def artifact_path(self) -> str:
@@ -104,6 +120,34 @@ def _read_json(path: str) -> Any:
             return json.load(stream)
     except Exception:
         raise PluginReleaseError("release_json_unreadable") from None
+
+
+def manifest_file_digests(release_dir: str) -> dict[str, str]:
+    """``relative_path -> sha256`` for every file the manifest declares."""
+    data = _read_json(os.path.join(release_dir, "manifest.json"))
+    if not isinstance(data, Mapping):
+        raise PluginReleaseError("release_manifest_invalid")
+    digests: dict[str, str] = {}
+    for key in ("files", "golden_tests"):
+        refs = data.get(key, [])
+        if not isinstance(refs, list):
+            raise PluginReleaseError("release_manifest_invalid")
+        for ref in refs:
+            if not isinstance(ref, Mapping):
+                raise PluginReleaseError("release_manifest_invalid")
+            digests[str(ref.get("relative_path"))] = str(ref.get("sha256"))
+    return digests
+
+
+def file_sha256(path: str) -> str:
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as stream:
+            for chunk in iter(lambda: stream.read(65536), b""):
+                digest.update(chunk)
+    except (OSError, ValueError):
+        raise PluginReleaseError("release_file_unreadable") from None
+    return digest.hexdigest()
 
 
 def manifest_digest(release_dir: str) -> str:
@@ -162,7 +206,22 @@ def load_release_config(release_dir: str) -> ReleaseConfig:
     ):
         raise PluginReleaseError("unsupported_feature_library_backend")
 
+    status_label = data.get("status_label", "")
+    if not isinstance(status_label, str):
+        raise PluginReleaseError("runtime_config_invalid")
+    output_contract = data.get("output_contract", {})
+    if not isinstance(output_contract, Mapping):
+        raise PluginReleaseError("runtime_config_invalid")
+    output_contract_relative_path = output_contract.get("relative_path", "")
+    if not isinstance(output_contract_relative_path, str):
+        raise PluginReleaseError("runtime_config_invalid")
+
+    feature_vector = data.get("feature_vector", {})
+    if not isinstance(feature_vector, Mapping):
+        raise PluginReleaseError("runtime_config_invalid")
+
     return ReleaseConfig(
+        feature_vector=dict(feature_vector),
         release_dir=os.path.realpath(release_dir),
         release_id=release_id,
         variant=variant,
@@ -171,6 +230,8 @@ def load_release_config(release_dir: str) -> ReleaseConfig:
         preprocessing_environment=environment,
         manifest_sha256=manifest_digest(release_dir),
         feature_library_backend=feature_library_backend or "",
+        status_label=status_label,
+        output_contract_relative_path=output_contract_relative_path,
     )
 
 

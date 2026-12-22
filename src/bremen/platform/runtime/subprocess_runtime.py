@@ -33,6 +33,7 @@ IR-05 callers and must not control release-backed routing.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 import os
 import shutil
@@ -43,7 +44,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any
 
 from bremen.contracts.model_runtime import (
     ModelConfigurationRequiredError,
@@ -263,10 +264,15 @@ class SubprocessRuntime:
     def model_requirements(self) -> ModelRequirements:
         result = self._invoke(operation="requirements", model_input=None)
         try:
-            return decode_model_requirements(result.payload)
+            requirements = decode_model_requirements(result.payload)
         except WorkerProtocolError:
             obs.worker_error("PROTOCOL_ERROR")
             raise ModelPreprocessingFailedError("worker_result_invalid") from None
+        # bremen.worker.v1 carries the model identity in the result envelope
+        # (already checked equal to the request, which names the installed
+        # release's model_id), not in the requirements payload.  Bind it so
+        # the requirements view reports the release's identity, not "".
+        return dataclasses.replace(requirements, model_id=result.model_id)
 
     @obs.runtime_operation("validate")
     def validate_model_input(self, model_input: ModelInput) -> ModelValidation:
@@ -441,7 +447,7 @@ def _spawn_and_supervise(
     if os.name != "posix":
         raise ModelConfigurationRequiredError("unsupported_platform")
 
-    process = subprocess.Popen(  # noqa: S603 - argv is built entirely from
+    process = subprocess.Popen(
         # verified release/registry data; never a shell, never a
         # user-supplied executable or module (see _build_worker_request /
         # InstalledRelease — no API/request payload can reach this argv).

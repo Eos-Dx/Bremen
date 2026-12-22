@@ -1,0 +1,232 @@
+{
+ "dataset": {
+  "aggregate_counts_only": true,
+  "cohort": {
+   "form": "declared_in_pinned_record",
+   "name": "cohort",
+   "pinned_record": "FROZEN_DATASET_MANIFEST.json",
+   "sha256": "3a052e6175197259399c49eb575ff2b75f374d34ff49e754627c81c05e491b15"
+  },
+  "cohort_id": "SYN-FIXTURE-COHORT",
+  "cohort_version": "1.0.0",
+  "dataset_manifest": {
+   "form": "file_bytes",
+   "name": "dataset_manifest.json",
+   "sha256": "fd4794333175a0e62f43663969ee26a60776d035bc5e3ae0b5e59837d74bcb4b"
+  },
+  "synthetic": false
+ },
+ "evaluation": {
+  "design": "synthetic holdout (fixture)",
+  "metrics": {
+   "holdout.roc_auc": 0.9
+  },
+  "negative_results": [],
+  "record": {
+   "form": "file_bytes",
+   "name": "evaluation.json",
+   "sha256": "2abdb1fc7a062946374e1531cde71187feef53dcd3499c074b7ba975949e9b78"
+  }
+ },
+ "features": {
+  "dtype": "float64",
+  "feature_contract": {
+   "NOT_APPLICABLE": "synthetic fixture features; no feature contract exists"
+  },
+  "feature_set": "SYN.FIXTURE.F8@1",
+  "n": 8,
+  "ordering": {
+   "form": "declared_in_pinned_record",
+   "pinned_record": "UNLISTED_RECORD.json",
+   "sha256": "56e4898a3869c724d83df801cf22a6b960dbdd12caada5d3e118d620ba5a371a"
+  }
+ },
+ "generated": {
+  "derived_from": [
+   {
+    "form": "file_bytes",
+    "name": "FROZEN_MODEL_MANIFEST.json",
+    "sha256": "1203cc2ae0700fe47dafe6b7ec33f0249497a7f79a9ea01c84fe1b154b5d2bd6"
+   },
+   {
+    "form": "file_bytes",
+    "name": "FROZEN_DATASET_MANIFEST.json",
+    "sha256": "9d75959100bb5af22b9220b6f0cea7b7688419bef0b9e23676bc384ba178fd15"
+   },
+   {
+    "form": "file_bytes",
+    "name": "SOURCE_ATTESTATION.json",
+    "sha256": "b45dbcdf82119eb9c77032d37e89e1193fdc94e29384accfd2b8670a26d703eb"
+   }
+  ],
+  "generator": "xrd_analysis.toc_binding",
+  "generator_version": "1.0.0",
+  "mode": "BINDING_OF_FROZEN_RECORDS",
+  "utc": "2026-12-22T00:00:00Z"
+ },
+ "golden": {
+  "block_id": "XRD-FIXTURE-v1",
+  "block_sha256": "bd2a9ca3f7f9fb0dfad792d5d1020001073fea1c28ea271d3a58ec836b30d7f8",
+  "cases": {
+   "accept": 8,
+   "reject": 7,
+   "reject_identity": 1
+  },
+  "grs_file": {
+   "form": "file_bytes",
+   "name": "golden_reference_standard.json",
+   "sha256": "862cd0fe4135fc331bc2d1511392cdccbceacaa21220ad135adc470b6aa76f8a"
+  },
+  "grs_schema": "xrd.golden-reference-standard.v1",
+  "synthetic_only": true,
+  "tolerance": {
+   "decision": "exact",
+   "score_abs": 1e-12
+  }
+ },
+ "model": {
+  "artifact": {
+   "bytes": 4096,
+   "format": "pickle (mlflow.sklearn) of sklearn Pipeline(StandardScaler, PCA, LogisticRegression)",
+   "loader": "joblib",
+   "path_in_model": "frozen/model.joblib",
+   "sha256": "8284b3819c782f0a4f90469192fbe3ca8153595c40e96f1f0b2bbe27f020f05e"
+  },
+  "model_family": "sklearn-pipeline",
+  "model_uri": "models:/xrd-fixture-frozen/2",
+  "registered_name": "xrd-fixture-frozen",
+  "version": "2"
+ },
+ "output_contract": {
+  "contract_id": "XRD-FIXTURE-OC-1",
+  "hash": {
+   "form": "file_bytes",
+   "name": "output_contract.json",
+   "sha256": "434fba87453ac5069d3e656c060fb949a5a7d8373086ff9fa98106d195b7b8f3"
+  },
+  "schema": "xrd.output-contract.v1"
+ },
+ "parameters": {
+  "hyperparameters": {
+   "model.alpha": 1.0,
+   "model.estimator": "sklearn.linear_model.LogisticRegression",
+   "model.max_iter": 2000,
+   "pca.n_components": 4
+  },
+  "hyperparameters_hash": {
+   "form": "canonical_json_sorted_v1",
+   "sha256": "ce73552596f81e889001f47577b6478fda95dafd2a29aef478ac7d455c26f6c8"
+  }
+ },
+ "preprocessing": {
+  "config": {
+   "NOT_APPLICABLE": "scaler fitted inside the estimator artifact"
+  },
+  "release": "none",
+  "steps": [
+   {
+    "fitted_inside_artifact": true,
+    "name": "scaler"
+   },
+   {
+    "fitted_inside_artifact": true,
+    "name": "pca"
+   }
+  ]
+ },
+ "qualification": {
+  "authorizations": [
+   "FIXTURE-ONLY"
+  ],
+  "clinical_validation": "NOT_CLINICALLY_VALIDATED",
+  "forbidden_contexts": [
+   "any real data",
+   "clinical use"
+  ],
+  "permitted_contexts": [
+   "engineering fixtures"
+  ],
+  "scientific_status": "SCIENTIFIC_HYPOTHESIS_NOT_SUPPORTED",
+  "status_label": "RESEARCH_REFERENCE_ONLY"
+ },
+ "runtime": {
+  "dependency_lock": {
+   "form": "file_bytes",
+   "name": "dependency_lock.json",
+   "sha256": "a79d767f7622cd2d222b23eae07bb7384bc1c73b0e8569222d8e09de65ad7896"
+  },
+  "python_version": "3.12.16",
+  "requirements": [
+   "scikit-learn==1.10.0",
+   "numpy==2.5.5"
+  ]
+ },
+ "schema": "xrd.training-output-contract.v1",
+ "signatures": {
+  "input": {
+   "dtype": "float64",
+   "missing_values": "NOT_ACCEPTED",
+   "shape": [
+    -1,
+    8
+   ],
+   "type": "tensor"
+  },
+  "mlflow_signature_present": true,
+  "output": {
+   "decision_rule": "score >= threshold -> POSITIVE",
+   "score_range": [
+    0.0,
+    1.0
+   ],
+   "score_source": "predict_proba[:, 1]"
+  }
+ },
+ "source": {
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "package": {
+   "name": "xrd-analysis",
+   "version": "0.0.0-fixture"
+  },
+  "patches": [
+   {
+    "form": "declared_in_pinned_record",
+    "name": "driver.py",
+    "pinned_record": "SOURCE_ATTESTATION.json",
+    "sha256": "4db56f95486bf3d291ae1fd5876ed6ea3d684fb9bb407c85b4a6da7038dd3a7e"
+   }
+  ],
+  "repository": "fixture-repository",
+  "worktree_clean": true
+ },
+ "thresholds": [
+  {
+   "access": "READ_ONLY_IDENTITY",
+   "label": "FIXTURE_THRESHOLD",
+   "name": "decision_threshold",
+   "source": "declared in the fixture spec",
+   "value": 0.5
+  }
+ ],
+ "training_run": {
+  "experiment_id": "900",
+  "final_fit_policy": {
+   "form": "declared_in_pinned_record",
+   "pinned_record": "FROZEN_MODEL_MANIFEST.json",
+   "sha256": "eb8e524bcaaf8482e967bbbbc73e04dd54256154df9b4c752bdd681264452501"
+  },
+  "preregistration": {
+   "form": "file_bytes",
+   "name": "training_spec.json",
+   "sha256": "3d73a8ecae10caf8b849a9a4b5dbca0f2d3572423ebd715ca28f079a216fd187"
+  },
+  "preregistration_id": "XRD-FIXTURE@1.0.0",
+  "record": {
+   "form": "file_bytes",
+   "name": "tracking_record.json",
+   "sha256": "222e702ee1a24b007ec197992ad77918f6850039ef7dcadcee1d44463aabd3aa"
+  },
+  "run_id": "0123456789abcdef0123456789abcdef",
+  "tracking_scope": "loopback-private"
+ }
+}
