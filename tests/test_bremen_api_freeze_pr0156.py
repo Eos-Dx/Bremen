@@ -72,8 +72,13 @@ def _live_routes() -> set[tuple[str, str]]:
 
 
 def test_public_route_table_is_frozen():
-    """No endpoint added/removed/renamed/moved/versioned by PR0156."""
-    assert _live_routes() == set(FROZEN_ROUTES)
+    """No endpoint added/removed/renamed/moved/versioned by PR0156.
+
+    The only later additions are the explicitly declared research routes.
+    """
+    from tests.research_route_inventory import RESEARCH_ROUTES
+
+    assert _live_routes() == set(FROZEN_ROUTES) | set(RESEARCH_ROUTES)
 
 
 def test_no_standard_or_mlflow_endpoint_added():

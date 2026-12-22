@@ -66,6 +66,9 @@ ENV_VARS = (
     # Owner trust anchor for deployment authorizations (an OpenSSH
     # allowed-signers file); set by the runner profile, never by a caller.
     "XRD_DEPLOY_ALLOWED_SIGNERS",
+    # Bremen research catalog (s3://bucket/prefix/) mirrored by deploy,
+    # rollback and research-catalog-sync; empty -> not mirrored.
+    "XRD_RESEARCH_CATALOG_URI",
 )
 _RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _FORBIDDEN_EVENT_KEYS = frozenset({"path", "paths", "logged_model_id", "patient_id"})

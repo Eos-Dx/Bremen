@@ -1,0 +1,191 @@
+"""Release pipeline -> Bremen research catalog -> Bremen research discovery.
+
+Owner-authorized research-staging deployments are mirrored into the research
+catalog that Bremen's research namespace discovers.  Synthetic models only;
+the S3 bucket is an in-memory fake.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+from functools import partial
+
+import pytest
+
+from bremen.platform.models import research
+from bremen.release_pipeline import cli, deploy
+from bremen.release_pipeline.context import read_json
+from bremen.release_pipeline.errors import StageBlocked, StageFailed
+from bremen.release_pipeline.research_catalog import (
+    POINTER_SCHEMA,
+    sync_research_catalog,
+)
+from tests.test_release_pipeline import _authz, _published, pipeline  # noqa: F401 - fixture
+
+BUCKET = "research-bucket"
+PREFIX = "models/research/"
+URI = f"s3://{BUCKET}/{PREFIX}"
+
+
+class FakeS3:
+    def __init__(self):
+        self.objects: dict[str, bytes] = {}
+        self.meta: dict[str, dict] = {}
+        self.puts: list[tuple[str, str | None]] = []
+        self.deleted: list[str] = []
+
+    def head_object(self, *, Bucket, Key):
+        assert Bucket == BUCKET
+        if Key not in self.objects:
+            raise KeyError(Key)
+        return {"Metadata": dict(self.meta.get(Key, {}))}
+
+    def get_object(self, *, Bucket, Key):
+        assert Bucket == BUCKET
+        if Key not in self.objects:
+            raise KeyError(Key)
+        return {"Body": io.BytesIO(self.objects[Key])}
+
+    def put_object(self, *, Bucket, Key, Body, ServerSideEncryption=None, Metadata=None):
+        assert Bucket == BUCKET
+        self.objects[Key] = bytes(Body)
+        self.meta[Key] = dict(Metadata or {})
+        self.puts.append((Key, ServerSideEncryption))
+
+    def delete_object(self, *, Bucket, Key):
+        self.objects.pop(Key, None)
+        self.deleted.append(Key)
+
+    def get_paginator(self, name):
+        assert name == "list_objects_v2"
+        return self
+
+    def paginate(self, Bucket=None, Prefix=None):
+        keys = sorted(k for k in self.objects if k.startswith(Prefix or ""))
+        yield {"Contents": [{"Key": k, "Size": len(self.objects[k])} for k in keys]}
+
+
+@pytest.fixture()
+def s3(monkeypatch):
+    fake = FakeS3()
+    import boto3
+
+    monkeypatch.setattr(boto3, "client", lambda name, *a, **k: fake)
+    return fake
+
+
+def _deploy(pipeline, key="B"):  # noqa: F811
+    ctx = _published(pipeline, key)
+    assert cli.run_stage(ctx, "deploy", partial(deploy.deploy_stage, ctx, authorization=_authz(ctx))) == 0
+    return ctx
+
+
+def test_deploy_mirrors_into_the_research_catalog_and_bremen_discovers_it(pipeline, s3, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("XRD_RESEARCH_CATALOG_URI", URI)
+    ctx = _deploy(pipeline)
+    report = ctx.load_stage_report("deploy")["results"]["research_catalog"]
+    assert report["status"] == "synced"
+    model_id = ctx.load_stage_report("deploy")["results"]["catalog_models"][0][0]
+    pointer_key = f"{PREFIX}{model_id}/manifest.json"
+    assert report["pointers"] == [pointer_key]
+
+    # Every object written with server-side encryption.
+    assert s3.puts and all(sse == "AES256" for _, sse in s3.puts)
+    # Release objects at their manifest s3_key with identical bytes.
+    release = ctx.from_store_key(ctx.load_stage_report("publish")["outputs"]["release"])
+    manifest_bytes = (release / "manifest.json").read_bytes()
+    manifest = json.loads(manifest_bytes)
+    for ref in manifest["files"] + manifest["golden_tests"]:
+        assert hashlib.sha256(s3.objects[ref["s3_key"]]).hexdigest() == ref["sha256"]
+    manifest_key = f"{PREFIX}releases/{manifest['release_id']}/manifest.json"
+    assert s3.objects[manifest_key] == manifest_bytes
+    # Nothing written outside the research prefix except the release objects.
+    release_keys = {ref["s3_key"] for ref in manifest["files"] + manifest["golden_tests"]}
+    assert {k for k in s3.objects if not k.startswith(PREFIX)} == release_keys
+
+    # The same objects are what Bremen's research namespace discovers.
+    catalog = research.ResearchCatalog(URI, s3_client=s3)
+    [entry] = catalog.registry().available_entries
+    assert entry.model_id == model_id and entry.workflow_id == "xrd-research"
+    verified = catalog.release_cache().verified_manifest(entry)
+    assert verified["release_id"] == manifest["release_id"]
+    pointer = json.loads(s3.objects[pointer_key])
+    assert pointer["schema_version"] == POINTER_SCHEMA
+    assert pointer["deployment_state"] == "DEPLOYED_RESEARCH_STAGING"
+    assert pointer["research_labels"][2] == "NOT_CLINICALLY_VALIDATED"
+
+
+def test_not_configured_is_a_no_op(pipeline, s3, monkeypatch):  # noqa: F811
+    monkeypatch.delenv("XRD_RESEARCH_CATALOG_URI", raising=False)
+    ctx = _deploy(pipeline)
+    assert ctx.load_stage_report("deploy")["results"]["research_catalog"] == {"status": "not_configured"}
+    assert s3.objects == {}
+
+
+def test_resync_is_idempotent_and_needs_no_redeploy(pipeline, s3, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("XRD_RESEARCH_CATALOG_URI", URI)
+    ctx = _deploy(pipeline)
+    first = dict(s3.objects)
+    receipts = sorted((pipeline["tmp"] / "deploy" / "research-staging" / "receipts").iterdir())
+    assert cli.run_stage(ctx, "research-catalog-sync",
+                         partial(deploy.research_catalog_sync_stage, ctx), force=True) == 0
+    result = ctx.load_stage_report("research-catalog-sync")["results"]["research_catalog"]
+    assert result["uploaded"] == [] and result["verified_existing"]
+    assert s3.objects == first
+    assert sorted((pipeline["tmp"] / "deploy" / "research-staging" / "receipts").iterdir()) == receipts
+
+
+def test_immutable_release_object_conflict_fails(pipeline, s3, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("XRD_RESEARCH_CATALOG_URI", URI)
+    ctx = _deploy(pipeline)
+    release_key = next(k for k in s3.objects if not k.startswith(PREFIX))
+    s3.objects[release_key] = b"tampered"
+    s3.meta[release_key] = {"sha256": hashlib.sha256(b"tampered").hexdigest()}
+    root = pipeline["tmp"] / "deploy" / "research-staging"
+    with pytest.raises(StageFailed) as exc:
+        sync_research_catalog(ctx, deploy.derive_catalog(root), s3_client=s3)
+    assert exc.value.reason_code == "RESEARCH_CATALOG_CONFLICT"
+
+
+def test_rollback_retires_the_pointer_but_keeps_releases(pipeline, s3, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("XRD_RESEARCH_CATALOG_URI", URI)
+    ctx = _deploy(pipeline)
+    model_id = ctx.load_stage_report("deploy")["results"]["catalog_models"][0][0]
+    pointer_key = f"{PREFIX}{model_id}/manifest.json"
+    releases = {k for k in s3.objects if k != pointer_key}
+    assert cli.run_stage(ctx, "rollback", partial(deploy.rollback_stage, ctx, model_id=model_id),
+                         force=True) == 0
+    assert pointer_key not in s3.objects and s3.deleted == [pointer_key]
+    assert releases <= set(s3.objects)
+    assert research.ResearchCatalog(URI, s3_client=s3).registry().available_entries == ()
+
+
+def test_foreign_pointers_are_never_retired(pipeline, s3, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("XRD_RESEARCH_CATALOG_URI", URI)
+    s3.objects[f"{PREFIX}hand-made/manifest.json"] = json.dumps({"schema_version": "other"}).encode()
+    _deploy(pipeline)
+    assert f"{PREFIX}hand-made/manifest.json" in s3.objects and s3.deleted == []
+
+
+def test_sync_stage_refuses_a_stale_namespace_and_missing_configuration(pipeline, s3, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("XRD_RESEARCH_CATALOG_URI", URI)
+    ctx = _deploy(pipeline)
+    root = pipeline["tmp"] / "deploy" / "research-staging"
+    stale = read_json(root / "catalog.json")
+    stale["models"] = []
+    (root / "catalog.json").write_text(json.dumps(stale))
+    with pytest.raises(StageFailed) as exc:
+        deploy.research_catalog_sync_stage(ctx, s3_client=s3)
+    assert exc.value.reason_code == "RESEARCH_STAGING_CATALOG_STALE"
+    monkeypatch.delenv("XRD_RESEARCH_CATALOG_URI")
+
+
+@pytest.mark.parametrize("uri", ["s3://research-bucket/", "https://example.invalid/x/"])
+def test_research_catalog_needs_a_dedicated_s3_prefix(pipeline, s3, monkeypatch, uri):  # noqa: F811
+    monkeypatch.setenv("XRD_RESEARCH_CATALOG_URI", uri)
+    ctx = _published(pipeline, "B")
+    with pytest.raises(StageBlocked) as exc:
+        deploy.deploy_stage(ctx, authorization=_authz(ctx))
+    assert exc.value.reason_code == "RESEARCH_CATALOG_URI_INVALID"

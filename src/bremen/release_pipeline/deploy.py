@@ -155,7 +155,14 @@ def _attribution_record(receipt: dict[str, Any], *, executable: bool = True) -> 
 
 
 def rebuild_catalog(ctx: RunContext, root: Path) -> dict[str, Any]:
-    """Discovery view derived only from the journals and receipts."""
+    """Discovery view derived only from the journals and receipts (written)."""
+    catalog = derive_catalog(root)
+    write_json(root / "catalog.json", catalog)
+    return catalog
+
+
+def derive_catalog(root: Path) -> dict[str, Any]:
+    """Discovery view derived only from the journals and receipts (not written)."""
     from bremen.platform.models.discovery import _validate_runtime_release_extension
 
     models = []
@@ -185,10 +192,38 @@ def rebuild_catalog(ctx: RunContext, root: Path) -> dict[str, Any]:
             "runtime_release": reference,
             "labels": receipt["labels"],
         })
-    catalog = {"schema": CATALOG_SCHEMA, "namespace": root.name, "models": models,
-               "clinical_use": "NOT_AUTHORIZED", "generated_utc": utc_now()}
-    write_json(root / "catalog.json", catalog)
-    return catalog
+    return {"schema": CATALOG_SCHEMA, "namespace": root.name, "models": models,
+            "clinical_use": "NOT_AUTHORIZED", "generated_utc": utc_now()}
+
+
+def _sync_research(ctx: RunContext, catalog: dict[str, Any], s3_client: Any = None) -> dict[str, Any]:
+    """Mirror the namespace into Bremen's research catalog (no-op if unset)."""
+    from bremen.release_pipeline.research_catalog import sync_research_catalog
+
+    return sync_research_catalog(ctx, catalog, s3_client=s3_client)
+
+
+def research_catalog_sync_stage(ctx: RunContext, *, namespace: str = NAMESPACE,
+                                s3_client: Any = None) -> dict[str, Any]:
+    """Re-mirror the current namespace without deploying anything.
+
+    The view is re-derived from the verified journals and receipts and must
+    equal the namespace's ``catalog.json``; nothing under the deploy root is
+    written.
+    """
+    if namespace != NAMESPACE:
+        raise StageBlocked("DEPLOY_NAMESPACE_FORBIDDEN", namespace)
+    root = ctx.env.deploy_root / namespace
+    if not (root / "catalog.json").is_file():
+        raise StageBlocked("RESEARCH_STAGING_EMPTY", "no research-staging catalog")
+    derived = derive_catalog(root)
+    on_disk = read_json(root / "catalog.json")
+    if derived["models"] != on_disk.get("models"):
+        raise StageFailed("RESEARCH_STAGING_CATALOG_STALE", "catalog.json differs from journals")
+    result = _sync_research(ctx, derived, s3_client)
+    if result.get("status") == "not_configured":
+        raise StageBlocked("RESEARCH_CATALOG_NOT_CONFIGURED", "XRD_RESEARCH_CATALOG_URI")
+    return {"results": {"namespace": namespace, "research_catalog": result}}
 
 
 def _find_receipt(root: Path, manifest_sha: str, model_id: str) -> dict[str, Any]:
@@ -557,6 +592,7 @@ def deploy_stage(ctx: RunContext, *, namespace: str = NAMESPACE,
     if not all(checks.values()):
         raise StageFailed("DEPLOY_VERIFY_FAILED",
                           ",".join(k for k, v in checks.items() if not v), payload=payload)
+    payload["results"]["research_catalog"] = _sync_research(ctx, catalog)
     return payload
 
 
@@ -695,4 +731,5 @@ def rollback_stage(
     if not all(checks.values()):
         raise StageFailed("ROLLBACK_VERIFY_FAILED",
                           ",".join(k for k, v in checks.items() if not v), payload=payload)
+    payload["results"]["research_catalog"] = _sync_research(ctx, catalog)
     return payload

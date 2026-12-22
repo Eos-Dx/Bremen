@@ -38,6 +38,20 @@ def register(app: FastAPI, version=None):
         html = build_control_room_page(base_url=base_url, request_id=request_id)
         return HTMLResponse(content=html, headers={"X-Request-ID": request_id})
 
+    @app.get("/demo/research")
+    async def demo_research_page(request: Request) -> HTMLResponse:
+        """Render the Research page (research-only models, synthetic fixtures)."""
+        import uuid as _uuid
+
+        from bremen.research_ui import build_research_page
+
+        request_id = request.headers.get("X-Request-ID") or str(_uuid.uuid4())
+        host_header = request.headers.get("host", "localhost")
+        forwarded_proto = request.headers.get("X-Forwarded-Proto", "http")
+        base_url = f"{forwarded_proto}://{host_header}"
+        html = build_research_page(base_url=base_url)
+        return HTMLResponse(content=html, headers={"X-Request-ID": request_id})
+
     @app.get("/demo/model-guide")
     async def demo_model_guide(request: Request) -> HTMLResponse:
         """Render the sanitized Bremen Model Guide page."""
