@@ -62,6 +62,27 @@ sudo journalctl -u bremen-deploy.service -n 100 --no-pager
 
 Manual managed deployment: `sudo bremen-deploy prepare` then `sudo bremen-deploy promote` (all qualification occurs after drain; expect maintenance). Disable polling: `sudo systemctl disable --now bremen-deploy.timer` (does not cancel an already-running transaction). Avoid concurrent direct Docker/Nginx/registry mutation. To retry a rejected digest after investigating: `sudo bremen-deploy unblock --digest sha256:<64-hex>`; do not bypass approval by editing the journal.
 
+## Runtime configuration overrides
+
+Each candidate inherits the running container's environment. In addition, the
+controller reads an **allowlist** of keys from `/etc/bremen/bremen.env` at every
+deployment:
+
+| Key | Meaning |
+| --- | --- |
+| `BREMEN_RESEARCH_CATALOG_URI` | Research catalog (`s3://bucket/prefix/`); must not overlap `BREMEN_MODEL_CATALOG_URI`. |
+| `BREMEN_RESEARCH_USERS` | Comma-separated Bremen usernames admitted to `/demo/api/research`. |
+
+How the file is applied:
+- For allowlisted keys, the file overrides the running container's value.
+- An empty value (`KEY=`) removes the key.
+- A key the file doesn't mention, or a missing file, keeps the running value.
+- All other lines are never read, so secrets stay where they are.
+- The file must be a regular file owned by root and not writable by group or others.
+- An invalid or duplicated key blocks the candidate before any side effect. The error names only the key.
+- The log records only which keys were applied (`RUNTIME_CONFIG research=...`).
+- Rollback (`abort`) restores the untouched previous container and does not read the file.
+
 ## Recovery
 
 - Inspect `sudo bremen-deploy status` and service journal. For `prepared`, `qualifying`, `legacy-maintenance` or `switching`, `sudo bremen-deploy abort` restores the route. Managed rollback authenticates old upstream before stopping candidate and reopening old gate. For legacy, first abort restores ingress but retains `legacy-restored` journal; verify actual upstream using reviewed Nginx/live routing evidence, then explicitly `sudo bremen-deploy abort --legacy-route-verified`. Never attest just because direct health works. Failures retain journal and timer pauses. A rejected digest is quarantined only after recovery is verified. Preflight failures before journal creation are retried later.

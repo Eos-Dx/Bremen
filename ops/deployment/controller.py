@@ -29,6 +29,12 @@ ROUTE = re.compile(rb'(?m)^([ \t]*)proxy_pass\s+http://127\.0\.0\.1:(8080|8081);
 CONTROL = '/run/bremen-cd-control'
 ANALYTICS = '/var/lib/bremen-observability'
 HTTP = build_opener(ProxyHandler({}))
+# Host runtime configuration. Only the allowlisted keys below are ever read from
+# it; every other line (including secrets) is skipped without being inspected.
+RUNTIME_ENV = Path('/etc/bremen/bremen.env')
+RESEARCH_KEYS = ('BREMEN_RESEARCH_CATALOG_URI', 'BREMEN_RESEARCH_USERS')
+_S3_PREFIX = re.compile(r's3://([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])/([A-Za-z0-9._/-]+/)\Z')
+_USERS = re.compile(r'[A-Za-z0-9._@-]+(,[A-Za-z0-9._@-]+)*\Z')
 
 
 class Blocked(RuntimeError):
@@ -308,6 +314,56 @@ def nofile_args(limits):
     return ['--ulimit', f'nofile={soft}:{hard}']
 
 
+def research_config(path=None):
+    """Allowlisted research settings from the host runtime env file.
+
+    Returns ``{key: value}`` for allowlisted keys present in the file ('' means
+    remove).  A missing file yields ``{}`` (previous behaviour).  Error messages
+    name keys only, never values.
+    """
+    path = Path(RUNTIME_ENV if path is None else path)
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return {}
+    require(stat.S_ISREG(st.st_mode), 'runtime env file must be a regular file')
+    require(st.st_uid == os.geteuid() and not st.st_mode & 0o022, 'runtime env file owner/permissions require review')
+    found = {}
+    for raw in path.read_text(encoding='utf-8').splitlines():
+        line = raw.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key = line.split('=', 1)[0].strip()
+        if key not in RESEARCH_KEYS:
+            continue  # never inspect other settings
+        require(key not in found, f'{key} set more than once in runtime env file')
+        found[key] = line.split('=', 1)[1].strip()
+    return found
+
+
+def apply_research_config(overrides, config):
+    """File wins for allowlisted keys; '' removes; absent keys keep current values."""
+    merged = dict(overrides)
+    for key, value in config.items():
+        require(key in RESEARCH_KEYS, 'non-allowlisted runtime override')
+        if value == '':
+            merged.pop(key, None)
+        else:
+            merged[key] = value
+    uri = merged.get('BREMEN_RESEARCH_CATALOG_URI')
+    if uri is not None:
+        m = _S3_PREFIX.match(uri)
+        require(m is not None, 'BREMEN_RESEARCH_CATALOG_URI invalid')
+        prod = _S3_PREFIX.match(merged.get('BREMEN_MODEL_CATALOG_URI', '') or '')
+        if prod and prod.group(1) == m.group(1):
+            a, b = prod.group(2), m.group(2)
+            require(not (a.startswith(b) or b.startswith(a)), 'BREMEN_RESEARCH_CATALOG_URI overlaps production catalog')
+    users = merged.get('BREMEN_RESEARCH_USERS')
+    if users is not None:
+        require(_USERS.match(users.replace(' ', '')) is not None, 'BREMEN_RESEARCH_USERS invalid')
+    return merged
+
+
 def clone_args(old, old_image, new_image, cfg, slot, uid, gid):
     """Preserve audited runtime options; fail closed on nonstandard host features."""
     h, c = old['HostConfig'], old['Config']
@@ -331,6 +387,7 @@ def clone_args(old, old_image, new_image, cfg, slot, uid, gid):
     require(not any('\n' in v or '\r' in v for v in overrides.values()), 'multiline environment requires manual review')
     require(overrides.get('BREMEN_MODEL_CATALOG_URI'), 'catalog URI not configured')
     require(overrides.get('WEB_CONCURRENCY', '1') == '1' and overrides.get('UVICORN_WORKERS', '1') == '1', 'deployment gate requires a single ASGI worker')
+    overrides = apply_research_config(overrides, research_config())
     overrides.update({'WEB_CONCURRENCY': '1', 'UVICORN_WORKERS': '1', 'BREMEN_CD_REQUIRE_PID1': 'true', 'BREMEN_CD_CONTROL_DIR': CONTROL,
                       'BREMEN_ANALYTICS_ENABLED': str(cfg['enable_analytics']).lower(),
                       'BREMEN_ANALYTICS_DB_PATH': ANALYTICS + '/analytics.sqlite3',
@@ -466,6 +523,7 @@ def qualify(cfg, tx):
     uid = int(docker('exec', old['name'], 'id', '-u').stdout.strip())
     gid = int(docker('exec', old['name'], 'id', '-g').stdout.strip())
     args, overrides = clone_args(old_inspect, inspect(old_inspect['Image'], image=True), image, cfg, new, uid, gid)
+    log('RUNTIME_CONFIG', digest, 'research=' + (','.join(k for k in RESEARCH_KEYS if k in overrides) or 'none'))
     log('CANDIDATE_START', digest)
     fd, env = tempfile.mkstemp(prefix='bremen-cd-env-', dir='/run')
     try:
