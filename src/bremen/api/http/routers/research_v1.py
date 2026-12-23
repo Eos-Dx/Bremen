@@ -20,6 +20,7 @@ from bremen.api.http.routers.research import _error, _gate, research_access
 
 PREFIX = "/demo/api/research/v1"
 MAX_JOB_BODY_BYTES = 4096
+MAX_BATCH_BODY_BYTES = 16384
 
 
 def _ok(content: dict, request_id: str, status: int = 200) -> JSONResponse:
@@ -120,54 +121,97 @@ def register(app: FastAPI, version=None):
 
         model_id = request.query_params.get("model_id") or None
         if model_id:
-            catalog, _subject, denied, request_id = _catalog_or_error(request)
+            catalog, subject, denied, request_id = _catalog_or_error(request)
         else:
             catalog = None
-            _subject, denied, request_id = research_access(request)
+            subject, denied, request_id = research_access(request)
         if denied is not None:
             return denied
         try:
-            return _ok(detect_schema_v1(catalog, source_id, model_id), request_id)
+            return _ok(detect_schema_v1(catalog, source_id, model_id, owner=subject), request_id)
         except (ResearchCatalogError, ResearchSourceError) as exc:
             return _error(exc.category, exc.status_code, request_id)
 
-    @app.post(f"{PREFIX}/jobs")
-    async def research_v1_job_create(request: Request) -> JSONResponse:
+    @app.get(f"{PREFIX}/authorization")
+    async def research_v1_authorization(request: Request) -> JSONResponse:
+        from bremen.platform.research.api_v1 import authorization_v1
+
+        _subject, denied, request_id = research_access(request)
+        if denied is not None:
+            return denied
+        return _ok(authorization_v1(), request_id)
+
+    async def _json_body(request: Request, request_id: str, limit: int):
+        content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+        if content_type != "application/json":
+            # Multipart uploads and any other inline input are real-data input.
+            return None, _error("study_authorization_required", 403, request_id)
+        raw = await request.body()
+        if len(raw) > limit:
+            return None, _error("request_too_large", 413, request_id)
+        try:
+            return json.loads(raw or b"{}"), None
+        except ValueError:
+            return None, _error("invalid_request", 400, request_id)
+
+    async def _submit(request: Request, submit, limit: int) -> JSONResponse:
         from bremen.platform.models.research import ResearchCatalogError
-        from bremen.platform.research.api_v1 import submit_job
 
         catalog, subject, denied, request_id = _catalog_or_error(request)
         if denied is not None:
             return denied
-        content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
-        if content_type != "application/json":
-            # Multipart uploads and any other inline input are real-data input.
-            return _error("study_authorization_required", 403, request_id)
-        raw = await request.body()
-        if len(raw) > MAX_JOB_BODY_BYTES:
-            return _error("request_too_large", 413, request_id)
+        body, denied = await _json_body(request, request_id, limit)
+        if denied is not None:
+            return denied
         try:
-            body = json.loads(raw or b"{}")
-        except ValueError:
-            return _error("invalid_request", 400, request_id)
-        try:
-            job, created = submit_job(catalog, subject, body)
+            doc, created = submit(catalog, subject, body)
         except ResearchCatalogError as exc:
             return _error(exc.category, exc.status_code, request_id)
-        return _ok(job.to_dict(), request_id, status=202 if created else 200)
+        return _ok(doc.to_dict(), request_id, status=202 if created else 200)
+
+    @app.post(f"{PREFIX}/jobs")
+    async def research_v1_job_create(request: Request) -> JSONResponse:
+        from bremen.platform.research.api_v1 import submit_job
+
+        return await _submit(request, submit_job, MAX_JOB_BODY_BYTES)
 
     @app.get(f"{PREFIX}/jobs/{{job_id}}")
     async def research_v1_job(job_id: str, request: Request) -> JSONResponse:
         from bremen.platform.models.research import ResearchCatalogError
-        from bremen.platform.research.api_v1 import get_job
+        from bremen.platform.research.api_v1 import job_document
 
         subject, denied, request_id = research_access(request)
         if denied is not None:
             return denied
         try:
-            return _ok(get_job(subject, job_id).to_dict(), request_id)
+            return _ok(job_document(subject, job_id), request_id)
         except ResearchCatalogError as exc:
             return _error(exc.category, exc.status_code, request_id)
+
+    @app.post(f"{PREFIX}/batches")
+    async def research_v1_batch_create(request: Request) -> JSONResponse:
+        from bremen.platform.research.api_v1 import submit_batch
+
+        return await _submit(request, submit_batch, MAX_BATCH_BODY_BYTES)
+
+    @app.get(f"{PREFIX}/batches/{{batch_id}}")
+    async def research_v1_batch(batch_id: str, request: Request) -> JSONResponse:
+        from bremen.platform.models.research import ResearchCatalogError
+        from bremen.platform.research.api_v1 import get_batch
+
+        subject, denied, request_id = research_access(request)
+        if denied is not None:
+            return denied
+        try:
+            return _ok(get_batch(subject, batch_id).to_dict(), request_id)
+        except ResearchCatalogError as exc:
+            return _error(exc.category, exc.status_code, request_id)
+
+    @app.post(f"{PREFIX}/evaluations")
+    async def research_v1_evaluation_create(request: Request) -> JSONResponse:
+        from bremen.platform.research.api_v1 import submit_evaluation
+
+        return await _submit(request, submit_evaluation, MAX_JOB_BODY_BYTES)
 
 
 # ---------------------------------------------------------------------------
@@ -185,8 +229,8 @@ def _json(schema: dict[str, Any], description: str) -> dict[str, Any]:
 
 _ERRORS = {
     "401": _json(_ref("Error"), "Missing, invalid or expired access token."),
-    "403": _json(_ref("Error"), "Not a research user (research_access_denied), or input that needs a study "
-                                "authorization (study_authorization_required)."),
+    "403": _json(_ref("Error"), "Not a research user (research_access_denied), or real-data access that no study "
+                                "authorization admits (study_authorization_required)."),
     "503": _json(_ref("Error"), "Authentication not configured (research_requires_authentication)."),
 }
 
@@ -199,14 +243,31 @@ RESULT_REQUIRED = [
     "registered_class_label", "frozen_threshold", "threshold_applied", "qc", "provenance", "qualification",
 ]
 JOB_REQUIRED = [
-    "schema", "job_id", "request_id", "payload_sha256", "status", "outcome", "refusal", "error", "created_at",
-    "started_at", "finished_at", "model_id", "model", "input", "input_label", "ranking_eligible", "context",
-    "results", "provenance", "research_only", "clinical_use",
+    "schema", "job_id", "request_id", "payload_sha256", "operation", "status", "outcome", "refusal", "hold",
+    "error", "created_at", "started_at", "finished_at", "model_id", "model", "input", "input_label",
+    "data_use_class", "authorization", "ranking_eligible", "batch_id", "progress", "context", "results",
+    "results_withheld", "evaluation", "provenance", "research_only", "clinical_use",
+]
+BATCH_REQUIRED = [
+    "schema", "batch_id", "request_id", "payload_sha256", "model_id", "operation", "status", "created_at",
+    "finished_at", "progress", "jobs", "research_only", "clinical_use",
 ]
 
 
 def openapi_document() -> dict[str, Any]:
-    from bremen.platform.research.api_v1 import EXTRACTOR_STATUSES
+    from bremen.platform.models.research import (
+        DATA_USE_CLASSES,
+        DATA_USE_UNDECLARED,
+        OPERATIONS,
+    )
+    from bremen.platform.research.api_v1 import (
+        EXTRACTOR_STATUSES,
+        JOB_OPERATIONS,
+        JOB_STATUSES,
+        OUTCOMES,
+        RESULT_STATUSES,
+    )
+    from bremen.platform.research.api_v1 import OPERATIONS as JOB_KINDS
 
     nullable_str = {"type": ["string", "null"]}
     nullable_time = {"type": ["string", "null"], "format": "date-time"}
@@ -238,13 +299,43 @@ def openapi_document() -> dict[str, Any]:
             "feature_ordering_sha256": nullable_str, "worker_aggregation": nullable_str,
             "required_extractor": _ref("RequiredExtractor"),
             "real_data_execution": {"const": "requires_study_authorization"},
-            "study_authorization": {"const": "NOT_ISSUED"}}},
+            "study_authorization": {"enum": ["NOT_ISSUED", "LOCAL_AUTHORIZATION_ACTIVE"],
+                                    "description": "Bremen issues no authorization; LOCAL_AUTHORIZATION_ACTIVE "
+                                                   "means an owner-issued file is loaded on this local "
+                                                   "deployment (it still admits only its listed containers)."}}},
+        "Hold": {"type": "object", "required": ["code", "model_id", "stage", "reason"], "properties": {
+            "code": {"const": "scientific_contract_pending"}, "model_id": {"type": "string"},
+            "stage": {"const": "after_preflight"}, "reason": {"type": "string"}},
+            "description": "Scoring hold configured by the operator (BREMEN_RESEARCH_SCORING_HOLD)."},
+        "Scoring": {"type": "object", "properties": {
+            "status": {"enum": ["AVAILABLE", "HELD"]}, "hold": {"oneOf": [_ref("Hold"), {"type": "null"}]}}},
+        "AuthorizationIdentity": {"type": "object", "properties": {
+            "authorization_id": nullable_str, "study_id": {"type": "string"},
+            "operations": {"type": "array", "items": {"enum": sorted(OPERATIONS)}},
+            "execution_location": {"const": "local"}, "data_scope": {"const": "read_only"},
+            "expires_at": nullable_time}},
+        "AuthorizationStatus": {"type": "object", "properties": {
+            "schema": {"const": "bremen.research-api.v1"},
+            "status": {"enum": ["NOT_CONFIGURED", "ACTIVE", "EXPIRED", "REFUSED", "PROVIDER"]},
+            "reason": nullable_str,
+            "authorization": {"oneOf": [_ref("AuthorizationIdentity"), {"type": "null"}]},
+            "sources_count": {"type": ["integer", "null"]},
+            "issued_by_bremen": {"const": False}, "research_only": {"const": True},
+            "http_request_id": _HTTP_REQUEST_ID},
+            "description": "Aggregate state of the owner-issued study authorization file; never lists "
+                           "container digests or paths."},
+        "Progress": {"type": "object", "required": ["phase", "measurements_total", "measurements_processed",
+                                                    "units_total", "units_processed"], "properties": {
+            "phase": {"type": "string"}, "measurements_total": {"type": ["integer", "null"]},
+            "measurements_processed": {"type": "integer"}, "units_total": {"type": ["integer", "null"]},
+            "units_processed": {"type": "integer"}}},
         "Model": {"type": "object", "required": ["model_id", "model_version", "release_digest"], "properties": {
             "model_id": {"type": "string"}, "display_name": {"type": "string"},
             "model_version": {"type": "string"}, "release_id": nullable_str,
             "release_digest": {"type": ["string", "null"], "description": "Catalog-declared release manifest SHA-256."},
             "input_requirements": _ref("InputRequirements"), "frozen_threshold": _ref("FrozenThreshold"),
             "qualification": _ref("Qualification"), "preprocessing": {"type": "object"},
+            "scoring": _ref("Scoring"),
             "engineering_checks": {"type": "object", "description": "Synthetic release fixtures: "
                                    "ENGINEERING_CHECK_ONLY, ranking_eligible=false."}}},
         "ModelList": {"type": "object", "properties": {
@@ -261,8 +352,11 @@ def openapi_document() -> dict[str, Any]:
             "sources": {"type": "array", "items": _ref("Source")},
             "execution_location": {"enum": ["local", "hosted"]},
             "upload": {"type": "object"}, "synthetic_substitution": {"const": False}}},
-        "SchemaDetection": {"type": "object", "properties": {
+        "SchemaDetection": {"type": "object", "description": "Requires a study authorization granting "
+                            "schema_inspection on this exact container.", "properties": {
             "source_id": {"type": "string"}, "source_sha256": nullable_str,
+            "authorization": _ref("AuthorizationIdentity"),
+            "data_use_class": {"enum": sorted(DATA_USE_CLASSES) + [DATA_USE_UNDECLARED]},
             "compatibility": {"type": "object", "description": "Aggregate inventory report only "
                               "(counts, roles, PONI coverage, QC); no patient-level fields."},
             "model_compatibility": {"type": "object"}}},
@@ -272,6 +366,9 @@ def openapi_document() -> dict[str, Any]:
                            "description": "Client idempotency key: same request_id + same payload returns the "
                                           "same job (200); a different payload is 409 idempotency_conflict."},
             "model_id": {"type": "string"},
+            "operation": {"enum": list(JOB_OPERATIONS), "default": "inference",
+                          "description": "preflight: extraction + Worker-input staging only (no release "
+                                         "install, no Worker call)."},
             "source": {"oneOf": [
                 {"type": "object", "additionalProperties": False, "required": ["kind", "source_id"],
                  "properties": {"kind": {"const": "research_source"}, "source_id": {"type": "string"}}},
@@ -279,6 +376,46 @@ def openapi_document() -> dict[str, Any]:
                  "properties": {"kind": {"const": "engineering_check"}, "fixture_id": {"type": "string"}},
                  "description": "Synthetic release fixture; ENGINEERING_CHECK_ONLY, excluded from ranking."},
             ]}}},
+        "BatchRequest": {"type": "object", "additionalProperties": False,
+                         "required": ["request_id", "model_id", "sources"], "properties": {
+            "request_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$"},
+            "model_id": {"type": "string"}, "operation": {"enum": list(JOB_OPERATIONS), "default": "inference"},
+            "sources": {"type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": True, "items": {
+                "type": "object", "additionalProperties": False, "required": ["kind", "source_id"],
+                "properties": {"kind": {"const": "research_source"}, "source_id": {"type": "string"}}},
+                "description": "Registered real sources only; engineering checks are never batched."}}},
+        "BatchJob": {"type": "object", "properties": {
+            "job_id": {"type": "string"}, "source_id": nullable_str,
+            "status": {"type": "string"}, "outcome": nullable_str}},
+        "Batch": {"type": "object", "required": BATCH_REQUIRED, "properties": {
+            "schema": {"const": "bremen.research-batch.v1"}, "batch_id": {"type": "string"},
+            "request_id": {"type": "string"}, "payload_sha256": {"type": "string"},
+            "model_id": {"type": "string"}, "operation": {"enum": list(JOB_OPERATIONS)},
+            "status": {"enum": ["QUEUED", "RUNNING", "COMPLETED"]},
+            "created_at": {"type": "string", "format": "date-time"}, "finished_at": nullable_time,
+            "progress": {"type": "object", "properties": {"total": {"type": "integer"},
+                         "finished": {"type": "integer"}, "by_status": {"type": "object"}}},
+            "jobs": {"type": "array", "items": _ref("BatchJob"),
+                     "description": "One job per source, run sequentially; full results at /jobs/{job_id}."},
+            "research_only": {"const": True}, "clinical_use": {"const": "NOT_AUTHORIZED"},
+            "http_request_id": _HTTP_REQUEST_ID}},
+        "EvaluationRequest": {"type": "object", "additionalProperties": False,
+                              "required": ["request_id", "model_id", "source", "label_source"], "properties": {
+            "request_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$"},
+            "model_id": {"type": "string"},
+            "source": {"type": "object", "additionalProperties": False, "required": ["kind", "source_id"],
+                       "properties": {"kind": {"const": "research_source"}, "source_id": {"type": "string"}}},
+            "label_source": {"type": "object", "additionalProperties": False, "required": ["reference"],
+                             "properties": {"reference": {"type": "string", "maxLength": 256}},
+                             "description": "Must equal the label_source_ref the authorization declares for "
+                                            "this container."}}},
+        "Evaluation": {"type": "object", "description": "Aggregate counts only; labels are never returned.",
+                       "properties": {
+            "schema": {"const": "bremen.research-evaluation.v1"}, "label_source_ref": {"type": "string"},
+            "data_use_class": {"type": "string"}, "performance_claim": {"type": "string"},
+            "units_total": {"type": "integer"}, "units_labeled": {"type": "integer"},
+            "units_labeled_evaluated": {"type": "integer"}, "units_labeled_not_scored": {"type": "integer"},
+            "confusion_at_frozen_threshold": {"type": "object"}, "threshold": {"type": ["number", "null"]}}},
         "Extractor": {"type": "object", "additionalProperties": False,
                       "required": ["status", "contract_id", "extractor_id", "version", "lineage_digest", "entry_point"],
                       "description": "Feature extractor that produced the unit's Worker input. status SELECTED: the "
@@ -304,10 +441,15 @@ def openapi_document() -> dict[str, Any]:
                        "properties": {
             "model": _ref("JobModel"), "feature_schema": {"type": "object"}, "preprocessing": {"type": "object"},
             "frozen_threshold": _ref("FrozenThreshold"), "qualification": _ref("Qualification"),
-            "release_contract": {"type": "object"}, "preparation": {"type": "object"}}},
+            "release_contract": {"type": "object"}, "preparation": {"type": "object"},
+            "preflight": {"type": "object", "description": "Aggregate preflight counts (units ready / not "
+                          "evaluable by reason, measurements by status, Worker-input contract, aggregation "
+                          "contract); release_installed and worker_invoked are false."},
+            "timings": {"type": "object"}}},
         "Result": {"type": "object", "description": unavailable_note, "required": RESULT_REQUIRED, "properties": {
             "analysis_unit_id": {"type": "string"},
-            "status": {"enum": ["EVALUATED", "NOT_EVALUABLE", "UNAVAILABLE"]},
+            "status": {"enum": list(RESULT_STATUSES), "description": "PREFLIGHT_READY: the unit's Worker "
+                       "input was staged and validated but not scored (preflight or scoring hold)."},
             "reasons": {"type": "array", "items": {"type": "string"}},
             "model": {"type": "object", "properties": {"model_id": {"type": "string"},
                       "model_version": {"type": "string"}, "release_id": nullable_str}},
@@ -316,7 +458,9 @@ def openapi_document() -> dict[str, Any]:
                 "attribution": {"enum": ["WORKER_VERIFIED", "NO_WORKER_EXECUTION"]},
                 "source": nullable_str}},
             "input_source": {"type": "object", "properties": {"kind": {"type": "string"},
-                             "source_id": {"type": "string"}, "source_sha256": nullable_str}},
+                             "source_id": {"type": "string"}, "source_sha256": nullable_str,
+                             "synthetic": {"type": "boolean"}, "data_use_class": {"type": "string"},
+                             "label": {"type": "string"}}},
             "feature_schema": {"type": "object"}, "extractor": _ref("Extractor"),
             "lineage_sha256": nullable_str, "preprocessing": {"type": "object"},
             "research_score": {"type": ["number", "null"], "description": "Research-only score; not a clinical probability."},
@@ -330,26 +474,39 @@ def openapi_document() -> dict[str, Any]:
             "job_id": {"type": "string"},
             "request_id": {"type": "string", "description": "The client idempotency key from JobRequest."},
             "payload_sha256": {"type": "string"},
-            "status": {"enum": ["QUEUED", "RUNNING", "COMPLETED", "REFUSED", "FAILED"]},
-            "outcome": {"type": ["string", "null"],
-                        "enum": ["EVALUATED", "PARTIAL", "NOT_EVALUABLE", "UNAVAILABLE", None],
+            "operation": {"enum": list(JOB_KINDS)},
+            "status": {"enum": list(JOB_STATUSES), "description": "HELD: terminal; preflight ran and scoring "
+                       "is held (see hold)."},
+            "outcome": {"type": ["string", "null"], "enum": [*OUTCOMES, None],
                         "description": "Set only when status is COMPLETED; null otherwise."},
             "refusal": {"oneOf": [_ref("Refusal"), {"type": "null"}],
                         "description": "Set only when status is REFUSED."},
+            "hold": {"oneOf": [_ref("Hold"), {"type": "null"}], "description": "Set only when status is HELD."},
             "error": {"type": ["string", "null"], "description": "Set only when status is FAILED."},
             "created_at": {"type": "string", "format": "date-time"},
             "started_at": nullable_time, "finished_at": nullable_time,
             "model_id": {"type": "string"}, "model": _ref("JobModel"),
             "input": {"type": "object", "description": "The submitted source (JobRequest.source)."},
             "input_label": {"enum": ["REAL_H5_SOURCE", "ENGINEERING_CHECK_ONLY"]},
-            "ranking_eligible": {"type": "boolean"},
+            "data_use_class": {"type": ["string", "null"], "enum": [*sorted(DATA_USE_CLASSES), DATA_USE_UNDECLARED,
+                                                                    None],
+                               "description": "Declared by the study authorization for this container; never "
+                                              "inferred by Bremen. null for engineering checks."},
+            "authorization": {"oneOf": [_ref("AuthorizationIdentity"), {"type": "null"}]},
+            "ranking_eligible": {"type": "boolean", "description": "True only for evaluated real sources whose "
+                                 "data_use_class is INDEPENDENT."},
+            "batch_id": nullable_str,
+            "progress": _ref("Progress"),
             "context": _ref("JobContext"),
             "results": {"type": "array", "items": _ref("Result")},
+            "results_withheld": {"type": ["string", "null"], "description": "Set when per-unit results are "
+                                 "withheld because no authorization admits this requester any more."},
+            "evaluation": {"oneOf": [_ref("Evaluation"), {"type": "null"}]},
             "provenance": {"type": "object"}, "research_only": {"const": True},
             "clinical_use": {"const": "NOT_AUTHORIZED"},
             "http_request_id": _HTTP_REQUEST_ID}},
     }
-    for name in ("Model", "ModelList", "SourceList", "SchemaDetection"):
+    for name in ("Model", "ModelList", "SourceList", "SchemaDetection"):  # Batch/AuthorizationStatus inline
         schemas[name]["properties"]["http_request_id"] = _HTTP_REQUEST_ID
     security = [{"bearerAuth": []}]
 
@@ -391,12 +548,33 @@ def openapi_document() -> dict[str, Any]:
             "Job status and structured result", {"200": _json(_ref("Job"), "Job."),
                                                   "404": _json(_ref("Error"), "research_job_not_found")},
             parameters=[{"name": "job_id", "in": "path", "required": True, "schema": {"type": "string"}}])},
+        f"{PREFIX}/authorization": {"get": op(
+            "State of the owner-issued study authorization (aggregate)",
+            {"200": _json(_ref("AuthorizationStatus"), "Status.")})},
+        f"{PREFIX}/batches": {"post": op(
+            "Submit a batch (one job per registered source)",
+            {"202": _json(_ref("Batch"), "Created."), "200": _json(_ref("Batch"), "Idempotent replay."),
+             "404": _json(_ref("Error"), "Unknown model or source."),
+             "409": _json(_ref("Error"), "idempotency_conflict")},
+            requestBody={"required": True, "content": {"application/json": {"schema": _ref("BatchRequest")}}})},
+        f"{PREFIX}/batches/{{batch_id}}": {"get": op(
+            "Batch progress and per-source job status", {"200": _json(_ref("Batch"), "Batch."),
+                                                         "404": _json(_ref("Error"), "research_batch_not_found")},
+            parameters=[{"name": "batch_id", "in": "path", "required": True, "schema": {"type": "string"}}])},
+        f"{PREFIX}/evaluations": {"post": op(
+            "Submit a labeled evaluation (separate labeled_evaluation grant; aggregate counts only)",
+            {"202": _json(_ref("Job"), "Created."), "200": _json(_ref("Job"), "Idempotent replay."),
+             "404": _json(_ref("Error"), "Unknown model or source."),
+             "409": _json(_ref("Error"), "idempotency_conflict")},
+            requestBody={"required": True, "content": {"application/json": {
+                "schema": _ref("EvaluationRequest")}}})},
     }
     return {
         "openapi": "3.1.0",
         "info": {"title": "Bremen Research API", "version": "1.0.0",
                  "description": "Research-only API for authorized research users. Not clinical decision "
-                                "support. Real-data execution requires a study authorization (none is issued)."},
+                                "support. Real-data access requires an owner-issued study authorization "
+                                "loaded on a local deployment; Bremen issues none."},
         "paths": paths,
         "components": {"schemas": schemas,
                        "securitySchemes": {"bearerAuth": {"type": "http", "scheme": "bearer"}}},

@@ -29,10 +29,22 @@ Jobs are scoped to the user who submitted them (another user gets `404`).
 - If no real source is available or authorized, the API returns the actual
   blocker (for example `research_sources_refused_on_hosted_deployment` or
   `study_authorization_required`). Synthetic data is never substituted.
-- Real-data execution requires a **study authorization** covering the exact
-  container digest, local execution and read-only scope. Bremen issues none,
-  so every real-source job currently ends `REFUSED` with
-  `refusal.code = study_authorization_required`, before the container is read.
+- Real-data access requires a **study authorization** covering the exact
+  container digest, local execution, read-only scope and the operation
+  (`schema_inspection`, `inference`, `labeled_evaluation`). **Bremen issues
+  none.** A local deployment may load one owner-issued authorization file
+  (see [Study authorization file](#study-authorization-file)); without it every
+  real-source request ends `study_authorization_required` before the container
+  is read (jobs: `REFUSED`, schema inspection: `403`).
+- `data_use_class` (`REPLAY_PREVIOUSLY_USED_DATA`, `INDEPENDENT`) is declared by
+  the authorization per container and copied into every job and result; Bremen
+  never infers it (undeclared: `UNDECLARED`). Only `EVALUATED` results of
+  `INDEPENDENT` data are `ranking_eligible`. A replay on previously used data
+  supports no performance claim.
+- Per-unit results are returned only to the requesting research user and only
+  while an authorization still admits that user, container and operation
+  (otherwise `results: []`, `results_withheld:
+  study_authorization_no_longer_valid`). They are never logged.
 
 ## Configuration
 
@@ -41,6 +53,48 @@ Jobs are scoped to the user who submitted them (another user gets `404`).
 | `BREMEN_RESEARCH_EXECUTION_LOCATION` | unset (= `hosted`) | Only `local` enables research sources. |
 | `BREMEN_RESEARCH_SOURCE_DIR` | unset | Operator-approved directory of H5 containers (local only). |
 | `BREMEN_RESEARCH_H5_UPLOAD_ENABLED` | `false` | Prepared capability. Upload is refused unless `true` **and** local; always refused on hosted deployments. |
+| `BREMEN_RESEARCH_STUDY_AUTHORIZATION_FILE` | unset | Owner-issued study authorization file (local only; refused on hosted deployments). |
+| `BREMEN_RESEARCH_STUDY_AUTHORIZATION_SHA256` | unset | SHA-256 of the exact file bytes. Required: a file without a matching pin is refused. |
+| `BREMEN_RESEARCH_SCORING_HOLD` | unset | Comma-separated research model ids whose real-data scoring jobs (`operation: inference`, labeled evaluations) stop after preflight with status `HELD` (`hold.code = scientific_contract_pending`). An explicit `operation: preflight` is never held. |
+| `BREMEN_RESEARCH_PREFLIGHT_STAGING_DIR` | unset | Local only, owner-only (`0700`) directory that retains preflight artifacts per job (`<unit>.worker-input.h5`, `<unit>.measurements.h5`, `0600`). Never exposed by the API. |
+
+## Study authorization file
+
+Issued by the data owner, never by Bremen. Loaded only when
+`BREMEN_RESEARCH_EXECUTION_LOCATION=local`, the file is not writable by group
+or others and its bytes hash to `BREMEN_RESEARCH_STUDY_AUTHORIZATION_SHA256`.
+Validation is strict (unknown keys, operations or data-use classes refuse the
+whole file). Refusals are reported by category only (`GET /authorization`).
+
+```json
+{
+  "schema": "bremen.research-study-authorization.v1",
+  "authorization_id": "AUTH-…",
+  "study_id": "STUDY-…",
+  "issued_at": "2026-01-01T00:00:00Z",
+  "expires_at": "2026-02-01T00:00:00Z",
+  "execution_location": "local",
+  "data_scope": "read_only",
+  "operations": ["schema_inspection", "inference"],
+  "models": ["<research model id>"],
+  "subjects": ["<research user>"],
+  "sources": [
+    {"sha256": "<64 hex>", "data_use_class": "REPLAY_PREVIOUSLY_USED_DATA", "label_source_ref": null}
+  ],
+  "issuer_reference": {"id": "<owner scope id>", "sha256": "<64 hex>"},
+  "marking": "RESEARCH_ONLY"
+}
+```
+
+| Field | Rule |
+|---|---|
+| `operations` | Any of `schema_inspection`, `inference`, `labeled_evaluation`. `labeled_evaluation` is never implied. `operation: preflight` jobs need `inference`. |
+| `sources[].sha256` | Exact container content digest; nothing else is admitted. |
+| `sources[].data_use_class` | Optional: `REPLAY_PREVIOUSLY_USED_DATA` or `INDEPENDENT`. |
+| `sources[].label_source_ref` | Only with `labeled_evaluation`; the label source a labeled evaluation must name. |
+| `models`, `subjects` | Optional restrictions (absent: any research model / research user). |
+| `expires_at` | Optional; once passed, the authorization admits nothing. |
+| `issuer_reference` | Optional citation of the owner's own scope record. |
 
 ## Endpoints
 
@@ -50,9 +104,13 @@ Jobs are scoped to the user who submitted them (another user gets `404`).
 | `GET` | `/models/{model_id}` | One model (same shape) |
 | `GET` | `/sources` | Authorized source references (opaque `source_id`, size, mtime) or the blocker |
 | `POST` | `/sources` | Upload (`application/x-hdf5`); refused by policy by default (`403`) |
-| `GET` | `/sources/{source_id}/schema[?model_id=]` | Schema detection via the measurement-inventory adapter: aggregate compatibility report only (no patient-level fields); with `model_id`, the model's extractor compatibility |
+| `GET` | `/sources/{source_id}/schema[?model_id=]` | Schema detection via the measurement-inventory adapter registry (requires `schema_inspection`): aggregate compatibility report only (no patient-level fields); with `model_id`, the model's extractor compatibility, whether inference is authorized and the scoring state |
+| `GET` | `/authorization` | Aggregate state of the study authorization (`NOT_CONFIGURED`, `ACTIVE`, `EXPIRED`, `REFUSED` + reason); never lists digests or paths |
 | `POST` | `/jobs` | Submit an asynchronous job (`202` created, `200` idempotent replay, `409` conflict) |
-| `GET` | `/jobs/{job_id}` | Job status and structured result |
+| `GET` | `/jobs/{job_id}` | Job status, progress and structured result |
+| `POST` | `/batches` | One job per registered source (≤ 100, run sequentially), idempotent |
+| `GET` | `/batches/{batch_id}` | Batch status, `progress` (`total`, `finished`, `by_status`) and per-source job ids |
+| `POST` | `/evaluations` | Labeled evaluation (separate `labeled_evaluation` grant; aggregate counts only) |
 
 ### Model input requirements
 
@@ -73,7 +131,14 @@ release (`READ_ONLY_IDENTITY`) and is never hard-coded.
 }
 ```
 
-`source` may instead be `{"kind": "engineering_check", "fixture_id": "<release fixture>"}`.
+Optional `"operation": "preflight"` runs inventory, feature extraction and
+Worker-input staging/validation only: the release is not installed and the
+Worker is not called; the job ends `COMPLETED` with outcome
+`PREFLIGHT_COMPLETE` and unit results `PREFLIGHT_READY`.
+
+`source` may instead be `{"kind": "engineering_check", "fixture_id": "<release fixture>"}`
+(synthetic release fixture; engineering qualification only, never batched,
+never preflighted, never evaluated).
 Any other field (paths, URIs, patient identifiers, inline data, multipart) is
 refused with `403 study_authorization_required`.
 
@@ -89,7 +154,15 @@ Every successful v1 response carries `http_request_id` (echo of the
 
 ### Job result
 
-`status`: `QUEUED` → `RUNNING` → `COMPLETED` | `REFUSED` | `FAILED`.
+`status`: `QUEUED` → `RUNNING` → `COMPLETED` | `REFUSED` | `FAILED` | `HELD`.
+`HELD` (terminal): the model is listed in `BREMEN_RESEARCH_SCORING_HOLD`;
+preflight ran (as above) and `hold` carries `code:
+scientific_contract_pending`; no score exists. `progress` reports `phase` and
+counts (`measurements_processed/total`, `units_processed/total`).
+`context.preflight` (preflight and held jobs) holds aggregate counts only:
+units ready / not evaluable by reason, measurements by status and reason,
+partially valid measurements, Worker-input rows, the Worker-input contract and
+the aggregation contract read from the release.
 `outcome` is set only for `COMPLETED` (`EVALUATED`, `PARTIAL`, `NOT_EVALUABLE`,
 `UNAVAILABLE`) and is `null` otherwise; `refusal` (`{code, reason}`) only for
 `REFUSED`; `error` only for `FAILED`.
@@ -130,6 +203,31 @@ reasons. **It is never a negative result.**
 | `SELECTED` | The installed extractor selected by the release feature contract id produced the Worker input. |
 | `NOT_APPLICABLE_RELEASE_FIXTURE` | Engineering check: the release fixture already is Worker input; identity fields and `lineage_sha256` are `null`. |
 | `UNAVAILABLE` | No extractor identity is available for the unit. |
+
+### Feature extractor and aggregation contract
+
+The extractor is selected by the release's input feature contract id
+(`feature_vector.feature_set`) from the `xrd.feature_extractors` entry points;
+its declared scope is read from structured keys only (`requirements.roles`,
+else `lineage.rules.roles`; `requirements.n_features`, else
+`requirements.output.dims`; `requirements.geometry_families`). An extractor
+whose `lineage_sha256()` differs from Bremen's canonical lineage digest is
+refused. The analysis unit and the aggregation come from the release only
+(`feature_vector.analysis_unit`, default `organ`; `aggregation: median` is the
+Worker's median of per-measurement scores, so Bremen emits one row per valid
+measurement; a per-dimension feature median is used only when the release
+declares `feature_aggregation: median`; `invalid_measurement_policy` from the
+release, else the extractor, else `unit_not_evaluable`).
+
+### Labeled evaluation
+
+`POST /evaluations` with `{request_id, model_id, source: {kind:
+research_source, source_id}, label_source: {reference}}`. Refused
+(`labeled_evaluation_authorization_required`) unless the authorization grants
+`labeled_evaluation` and declares that exact `label_source_ref` for the
+container; refused (`label_source_unavailable`) unless a label provider
+resolves it (none is configured by default). The job's `evaluation` carries
+aggregate counts at the frozen threshold only; labels are never returned.
 
 ## UI
 

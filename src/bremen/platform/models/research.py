@@ -16,13 +16,15 @@ list or its job workflow, and production discovery never accepts the research
 workflow.  The catalog is re-discovered periodically, so a newly published
 research release appears without a Bremen code change or restart.
 
-Execution scope: synthetic fixtures shipped inside the verified release only.
-Real-data research execution requires a study authorization, which this
-module does not provide; any other input is refused.  The H5-container path
+Execution scope of this namespace's ``/runs``: synthetic fixtures shipped
+inside the verified release only (engineering checks).  Real-data research
+execution (Research API v1) requires a container-scoped
+:class:`StudyAuthorization`; the H5-container path
 (:func:`prepare_container_features` / :func:`run_prepared_units`: measurement
-inventory -> model-contract feature extractor -> Worker input) is implemented
-behind that gate and refuses without a container-scoped
-:class:`StudyAuthorization`; the HTTP API never supplies one.
+inventory -> model-contract feature extractor -> Worker input) refuses
+without one.  Authorizations are never issued by Bremen: the only production
+source is an owner-issued, digest-pinned file on a local deployment
+(:mod:`bremen.platform.research.authorization`).
 """
 
 from __future__ import annotations
@@ -497,21 +499,54 @@ def start_fixture_run(
 # Real-data research runs from an H5 measurement container (gated)
 # ---------------------------------------------------------------------------
 #
-# Ready but closed: every entry point below refuses with
-# ``study_authorization_required`` unless it is handed a StudyAuthorization
-# that covers the exact container digest and local execution.  No component
-# of Bremen issues such an authorization (the HTTP API never passes one), so
-# the gate stays closed until a study authorization mechanism is approved.
+# Every entry point below refuses with ``study_authorization_required``
+# unless it is handed a StudyAuthorization that covers the exact container
+# digest and local execution.  Bremen never issues one itself: the only
+# production source is an owner-issued, digest-pinned authorization file on a
+# local deployment (:mod:`bremen.platform.research.authorization`); without
+# it the gate stays closed.
+
+
+OP_SCHEMA_INSPECTION = "schema_inspection"
+OP_INFERENCE = "inference"
+OP_LABELED_EVALUATION = "labeled_evaluation"
+OPERATIONS = frozenset({OP_SCHEMA_INSPECTION, OP_INFERENCE, OP_LABELED_EVALUATION})
+
+#: Data-use classes an authorization may declare for a container.  Bremen
+#: never infers them: an undeclared container is ``UNDECLARED``.
+DATA_USE_REPLAY = "REPLAY_PREVIOUSLY_USED_DATA"
+DATA_USE_INDEPENDENT = "INDEPENDENT"
+DATA_USE_UNDECLARED = "UNDECLARED"
+DATA_USE_CLASSES = frozenset({DATA_USE_REPLAY, DATA_USE_INDEPENDENT})
 
 
 @dataclass(frozen=True)
 class StudyAuthorization:
-    """Explicit, container-scoped research study authorization."""
+    """Explicit, container-scoped research study authorization.
+
+    ``operations`` lists what the authorization admits (``schema_inspection``,
+    ``inference``, ``labeled_evaluation``); ``labeled_evaluation`` is never
+    implied by the others.  ``data_use_classes`` / ``label_sources`` are
+    ``(container sha256, value)`` pairs declared by the issuer.
+    """
 
     study_id: str
     approved_container_sha256: frozenset[str]
     execution_location: str = "local"
     data_scope: str = "read_only"
+    operations: frozenset[str] = frozenset({OP_SCHEMA_INSPECTION, OP_INFERENCE})
+    authorization_id: str | None = None
+    expires_at: datetime | None = None
+    model_ids: frozenset[str] | None = None  # None: any research model
+    subjects: frozenset[str] | None = None  # None: any research user
+    data_use_classes: tuple[tuple[str, str], ...] = ()
+    label_sources: tuple[tuple[str, str], ...] = ()
+    reference: tuple[tuple[str, str], ...] = ()
+
+    def expired(self, now: datetime | None = None) -> bool:
+        if self.expires_at is None:
+            return False
+        return (now or datetime.now(UTC)) >= self.expires_at
 
     def covers(self, container_sha256: str | None) -> bool:
         return (
@@ -520,7 +555,38 @@ class StudyAuthorization:
             and self.data_scope == "read_only"
             and container_sha256 is not None
             and container_sha256 in self.approved_container_sha256
+            and not self.expired()
         )
+
+    def permits(self, operation: str, container_sha256: str | None, *, model_id: str | None = None,
+                subject: str | None = None) -> bool:
+        """Whether ``operation`` on this exact container is admitted."""
+        if operation not in OPERATIONS or operation not in self.operations:
+            return False
+        if self.model_ids is not None and model_id is not None and model_id not in self.model_ids:
+            return False
+        if self.subjects is not None and subject not in self.subjects:
+            return False
+        if operation == OP_LABELED_EVALUATION and self.label_source(container_sha256) is None:
+            return False
+        return self.covers(container_sha256)
+
+    def data_use_class(self, container_sha256: str | None) -> str:
+        return dict(self.data_use_classes).get(container_sha256 or "", DATA_USE_UNDECLARED)
+
+    def label_source(self, container_sha256: str | None) -> str | None:
+        return dict(self.label_sources).get(container_sha256 or "")
+
+    def public(self) -> dict[str, Any]:
+        """Identity projection safe for API documents (no container digests)."""
+        return {
+            "authorization_id": self.authorization_id,
+            "study_id": self.study_id,
+            "operations": sorted(self.operations),
+            "execution_location": self.execution_location,
+            "data_scope": self.data_scope,
+            "expires_at": self.expires_at.isoformat() if self.expires_at else None,
+        }
 
 
 def _require_authorization(authorization: Any, container_sha256: str | None) -> None:
@@ -544,11 +610,15 @@ def _release_feature_vector(installed) -> dict[str, Any]:
 
 def prepare_container_features(
     catalog: ResearchCatalog, model_id: str, container_path: str, *,
-    authorization: Any = None, extractor_records=None,
+    authorization: Any = None, extractor_records=None, feature_vector: Mapping[str, Any] | None = None,
+    progress=None,
 ):
     """Authorized only: inventory a container and prepare the model's features.
 
-    Returns ``(preparation, feature_vector, installed_release)``.
+    ``feature_vector`` is the release's verified ``configs/runtime.json``
+    ``feature_vector`` block; when given, preparation does not install the
+    release (preflight never needs the model environment).  Returns
+    ``(preparation, feature_vector, installed_release_or_None)``.
     """
     if not isinstance(authorization, StudyAuthorization):
         raise ResearchCatalogError("study_authorization_required", 403)
@@ -563,26 +633,30 @@ def prepare_container_features(
     except OSError:
         raise ResearchCatalogError("container_unreadable", 400) from None
     _require_authorization(authorization, digest)
-    entry = catalog.entry(model_id)
-    installed = catalog.release_cache().install(entry)
-    feature_vector = _release_feature_vector(installed)
+    installed = None
+    if feature_vector is None:
+        entry = catalog.entry(model_id)
+        installed = catalog.release_cache().install(entry)
+        feature_vector = _release_feature_vector(installed)
+    feature_vector = dict(feature_vector)
     inventory = build_measurement_inventory(container_path)
     if inventory.source_sha256 != digest:
         raise ResearchCatalogError("container_changed_during_preparation", 409)
     preparation = prepare_research_features(
-        inventory, feature_vector, extractor_records=extractor_records,
+        inventory, feature_vector, extractor_records=extractor_records, progress=progress,
     )
     return preparation, feature_vector, installed
 
 
 def run_prepared_units(
     catalog: ResearchCatalog, model_id: str, preparation, feature_vector: Mapping[str, Any],
-    installed, *, authorization: Any = None, runtime=None,
+    installed=None, *, authorization: Any = None, runtime=None, progress=None,
 ) -> dict[str, Any]:
     """Authorized only: execute every evaluable unit through the Model Runner.
 
-    Not-evaluable units are reported as ``NOT_EVALUABLE`` with their reasons;
-    they never produce a result value.
+    Installs the release (verified, golden-smoked READY) when ``installed`` is
+    not given.  Not-evaluable units are reported as ``NOT_EVALUABLE`` with
+    their reasons; they never produce a result value.
     """
     import tempfile
 
@@ -595,10 +669,12 @@ def run_prepared_units(
 
     _require_authorization(authorization, preparation.provenance.get("input_source_sha256"))
     entry = catalog.entry(model_id)
+    if installed is None:
+        installed = catalog.release_cache().install(entry)
     descriptor = _descriptor(entry, catalog.release_cache(), runtime)
     units: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="bremen-research-units-") as tmp:
-        for unit in preparation.units:
+        for index, unit in enumerate(preparation.units):
             record: dict[str, Any] = {
                 "analysis_unit_id": unit.analysis_unit_id,
                 "measurement_ids": list(unit.row_measurement_ids or unit.measurement_ids),
@@ -606,15 +682,17 @@ def run_prepared_units(
             if unit.status != STATUS_OK:
                 record.update(status="NOT_EVALUABLE", reasons=list(unit.reasons))
                 units.append(record)
-                continue
-            path = os.path.join(tmp, f"{unit.analysis_unit_id}.h5")
-            record["worker_input_sha256"] = write_worker_input(unit, path, feature_vector=feature_vector)
-            result = execute_model(
-                descriptor,
-                ModelInput(workflow_id=installed.manifest["model"]["workflow_id"], container_path=path),
-            )
-            record.update(status=result.status, payload=result.payload, error=result.error)
-            units.append(record)
+            else:
+                path = os.path.join(tmp, f"{unit.analysis_unit_id}.h5")
+                record["worker_input_sha256"] = write_worker_input(unit, path, feature_vector=feature_vector)
+                result = execute_model(
+                    descriptor,
+                    ModelInput(workflow_id=installed.manifest["model"]["workflow_id"], container_path=path),
+                )
+                record.update(status=result.status, payload=result.payload, error=result.error)
+                units.append(record)
+            if progress is not None:
+                progress(index + 1, len(preparation.units))
     return {
         "model_id": model_id,
         "research_only": True,
