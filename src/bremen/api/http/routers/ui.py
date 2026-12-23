@@ -52,6 +52,20 @@ def register(app: FastAPI, version=None):
         html = build_research_page(base_url=base_url)
         return HTMLResponse(content=html, headers={"X-Request-ID": request_id})
 
+    @app.get("/demo/models")
+    async def demo_model_selector_page(request: Request) -> HTMLResponse:
+        """Render the unified model selector (MRI clinical + research groups)."""
+        import uuid as _uuid
+
+        from bremen.research_ui import build_model_selector_page
+
+        request_id = request.headers.get("X-Request-ID") or str(_uuid.uuid4())
+        host_header = request.headers.get("host", "localhost")
+        forwarded_proto = request.headers.get("X-Forwarded-Proto", "http")
+        base_url = f"{forwarded_proto}://{host_header}"
+        html = build_model_selector_page(base_url=base_url)
+        return HTMLResponse(content=html, headers={"X-Request-ID": request_id})
+
     @app.get("/demo/model-guide")
     async def demo_model_guide(request: Request) -> HTMLResponse:
         """Render the sanitized Bremen Model Guide page."""

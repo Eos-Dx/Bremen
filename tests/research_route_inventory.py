@@ -10,4 +10,19 @@ RESEARCH_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/demo/api/research/models/{model_id}"),
     ("POST", "/demo/api/research/models/{model_id}/runs"),
     ("GET", "/demo/api/research/runs/{run_id}"),
+    # Unified model selector + Research API v1
+    ("GET", "/demo/models"),
+    ("GET", "/demo/api/research/v1/openapi.json"),
+    ("GET", "/demo/api/research/v1/models"),
+    ("GET", "/demo/api/research/v1/models/{model_id}"),
+    ("GET", "/demo/api/research/v1/sources"),
+    ("POST", "/demo/api/research/v1/sources"),
+    ("GET", "/demo/api/research/v1/sources/{source_id}/schema"),
+    ("POST", "/demo/api/research/v1/jobs"),
+    ("GET", "/demo/api/research/v1/jobs/{job_id}"),
+    # Real-data research inference (authorization status, batches, labeled evaluation)
+    ("GET", "/demo/api/research/v1/authorization"),
+    ("POST", "/demo/api/research/v1/batches"),
+    ("GET", "/demo/api/research/v1/batches/{batch_id}"),
+    ("POST", "/demo/api/research/v1/evaluations"),
 })

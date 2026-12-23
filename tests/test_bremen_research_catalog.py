@@ -372,7 +372,7 @@ def test_research_page_is_separate_and_labelled(api):
     assert r.status_code == 200
     html = r.text
     assert "Research only" in html and "study authorization" in html
-    assert "/demo/api/research/models" in html and "/demo/api/models'" not in html
+    assert "/demo/api/research/v1" in html and "/demo/api/models'" not in html
     assert "--accent:" in html  # shared design tokens
 
 

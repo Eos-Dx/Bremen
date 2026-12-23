@@ -86,5 +86,6 @@ It does **not** mean "No MRI needed" or "Cancer ruled out."
 - [Jobs](api/jobs.md) — create and query analysis jobs
 - [Events & SSE](api/events-and-sse.md) — event log and streaming
 - [Reports](api/reports.md) — report JSON and HTML pages
+- [Research API v1](api/research-api-v1.md) — research-only models, sources, schema detection and jobs (research users only; separate from MRI triage)
 - [Errors & Troubleshooting](api/errors-and-troubleshooting.md) — common issues and fixes
 - [Examples](examples/) — runnable shell scripts and JSON payloads
