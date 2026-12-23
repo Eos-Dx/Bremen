@@ -16,10 +16,19 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from bremen.api.http.routers.research import _error, _gate, _ok, research_access
+from bremen.api.http.routers.research import _error, _gate, research_access
 
 PREFIX = "/demo/api/research/v1"
 MAX_JOB_BODY_BYTES = 4096
+
+
+def _ok(content: dict, request_id: str, status: int = 200) -> JSONResponse:
+    """Success response.  The HTTP request id travels as ``X-Request-ID`` and
+    ``http_request_id``; it never overwrites a document's own ``request_id``
+    (a job's client idempotency key)."""
+    content = dict(content)
+    content["http_request_id"] = request_id
+    return JSONResponse(content=content, status_code=status, headers={"X-Request-ID": request_id})
 
 
 def _catalog_or_error(request: Request):
@@ -182,8 +191,25 @@ _ERRORS = {
 }
 
 
+_HTTP_REQUEST_ID = {"type": "string", "description": "Id of this HTTP exchange (echo of X-Request-ID); "
+                    "added to every successful v1 response; never the job's request_id."}
+RESULT_REQUIRED = [
+    "analysis_unit_id", "status", "reasons", "model", "executed_release", "input_source", "feature_schema",
+    "extractor", "lineage_sha256", "preprocessing", "research_score", "research_score_kind", "predicted_class",
+    "registered_class_label", "frozen_threshold", "threshold_applied", "qc", "provenance", "qualification",
+]
+JOB_REQUIRED = [
+    "schema", "job_id", "request_id", "payload_sha256", "status", "outcome", "refusal", "error", "created_at",
+    "started_at", "finished_at", "model_id", "model", "input", "input_label", "ranking_eligible", "context",
+    "results", "provenance", "research_only", "clinical_use",
+]
+
+
 def openapi_document() -> dict[str, Any]:
+    from bremen.platform.research.api_v1 import EXTRACTOR_STATUSES
+
     nullable_str = {"type": ["string", "null"]}
+    nullable_time = {"type": ["string", "null"], "format": "date-time"}
     unavailable_note = ("UNAVAILABLE / NOT_EVALUABLE results carry reasons and null score/class; "
                         "they are never negative results.")
     schemas: dict[str, Any] = {
@@ -253,7 +279,33 @@ def openapi_document() -> dict[str, Any]:
                  "properties": {"kind": {"const": "engineering_check"}, "fixture_id": {"type": "string"}},
                  "description": "Synthetic release fixture; ENGINEERING_CHECK_ONLY, excluded from ranking."},
             ]}}},
-        "Result": {"type": "object", "description": unavailable_note, "properties": {
+        "Extractor": {"type": "object", "additionalProperties": False,
+                      "required": ["status", "contract_id", "extractor_id", "version", "lineage_digest", "entry_point"],
+                      "description": "Feature extractor that produced the unit's Worker input. status SELECTED: the "
+                                     "installed extractor selected by the release feature contract id; "
+                                     "NOT_APPLICABLE_RELEASE_FIXTURE: engineering check, the release fixture is already "
+                                     "Worker input (identity fields null); UNAVAILABLE: no extractor identity.",
+                      "properties": {
+            "status": {"enum": list(EXTRACTOR_STATUSES)}, "contract_id": nullable_str,
+            "extractor_id": nullable_str, "version": nullable_str,
+            "lineage_digest": {"type": ["string", "null"], "description": "SHA-256 of the extractor lineage."},
+            "entry_point": nullable_str}},
+        "JobModel": {"type": "object", "required": ["model_id", "model_version", "release_id", "catalog_release_digest"],
+                     "description": "Catalog identity of the requested model, resolved at submission without "
+                                    "reading the source (present on REFUSED jobs too).",
+                     "properties": {"model_id": {"type": "string"}, "model_version": nullable_str,
+                                    "release_id": nullable_str, "catalog_release_digest": nullable_str}},
+        "Refusal": {"type": "object", "required": ["code", "reason"], "properties": {
+            "code": {"type": "string", "description": "The blocker, e.g. study_authorization_required."},
+            "reason": {"type": "string"}}},
+        "JobContext": {"type": "object", "required": ["model"],
+                       "description": "Always carries model; once the job runs also feature_schema, preprocessing, "
+                                      "frozen_threshold, qualification, release_contract and (real sources) preparation.",
+                       "properties": {
+            "model": _ref("JobModel"), "feature_schema": {"type": "object"}, "preprocessing": {"type": "object"},
+            "frozen_threshold": _ref("FrozenThreshold"), "qualification": _ref("Qualification"),
+            "release_contract": {"type": "object"}, "preparation": {"type": "object"}}},
+        "Result": {"type": "object", "description": unavailable_note, "required": RESULT_REQUIRED, "properties": {
             "analysis_unit_id": {"type": "string"},
             "status": {"enum": ["EVALUATED", "NOT_EVALUABLE", "UNAVAILABLE"]},
             "reasons": {"type": "array", "items": {"type": "string"}},
@@ -265,28 +317,40 @@ def openapi_document() -> dict[str, Any]:
                 "source": nullable_str}},
             "input_source": {"type": "object", "properties": {"kind": {"type": "string"},
                              "source_id": {"type": "string"}, "source_sha256": nullable_str}},
-            "feature_schema": {"type": "object"}, "extractor": {"type": ["object", "null"]},
+            "feature_schema": {"type": "object"}, "extractor": _ref("Extractor"),
             "lineage_sha256": nullable_str, "preprocessing": {"type": "object"},
             "research_score": {"type": ["number", "null"], "description": "Research-only score; not a clinical probability."},
+            "research_score_kind": {"const": "research_score_not_clinical_probability"},
             "predicted_class": {"type": ["integer", "null"]}, "registered_class_label": nullable_str,
             "frozen_threshold": _ref("FrozenThreshold"), "threshold_applied": {"type": ["number", "null"]},
             "qc": {"type": "object"}, "provenance": {"type": "object"},
             "qualification": _ref("Qualification")}},
-        "Job": {"type": "object", "properties": {
+        "Job": {"type": "object", "required": JOB_REQUIRED, "properties": {
             "schema": {"const": "bremen.research-result.v1"},
-            "job_id": {"type": "string"}, "request_id": {"type": "string"},
+            "job_id": {"type": "string"},
+            "request_id": {"type": "string", "description": "The client idempotency key from JobRequest."},
             "payload_sha256": {"type": "string"},
             "status": {"enum": ["QUEUED", "RUNNING", "COMPLETED", "REFUSED", "FAILED"]},
             "outcome": {"type": ["string", "null"],
-                        "description": "EVALUATED | PARTIAL | NOT_EVALUABLE | UNAVAILABLE (COMPLETED jobs)."},
-            "refusal": {"type": ["object", "null"], "description": "e.g. {code: study_authorization_required}"},
-            "error": nullable_str, "input": {"type": "object"},
+                        "enum": ["EVALUATED", "PARTIAL", "NOT_EVALUABLE", "UNAVAILABLE", None],
+                        "description": "Set only when status is COMPLETED; null otherwise."},
+            "refusal": {"oneOf": [_ref("Refusal"), {"type": "null"}],
+                        "description": "Set only when status is REFUSED."},
+            "error": {"type": ["string", "null"], "description": "Set only when status is FAILED."},
+            "created_at": {"type": "string", "format": "date-time"},
+            "started_at": nullable_time, "finished_at": nullable_time,
+            "model_id": {"type": "string"}, "model": _ref("JobModel"),
+            "input": {"type": "object", "description": "The submitted source (JobRequest.source)."},
             "input_label": {"enum": ["REAL_H5_SOURCE", "ENGINEERING_CHECK_ONLY"]},
             "ranking_eligible": {"type": "boolean"},
+            "context": _ref("JobContext"),
             "results": {"type": "array", "items": _ref("Result")},
             "provenance": {"type": "object"}, "research_only": {"const": True},
-            "clinical_use": {"const": "NOT_AUTHORIZED"}}},
+            "clinical_use": {"const": "NOT_AUTHORIZED"},
+            "http_request_id": _HTTP_REQUEST_ID}},
     }
+    for name in ("Model", "ModelList", "SourceList", "SchemaDetection"):
+        schemas[name]["properties"]["http_request_id"] = _HTTP_REQUEST_ID
     security = [{"bearerAuth": []}]
 
     def op(summary, responses, **extra):
@@ -305,7 +369,8 @@ def openapi_document() -> dict[str, Any]:
             "get": op("List authorized research sources (or the actual blocker)",
                       {"200": _json(_ref("SourceList"), "Sources.")}),
             "post": op("Upload an H5 container (prepared capability; refused by policy on hosted deployments)",
-                       {"201": _json({"type": "object", "properties": {"source": _ref("Source")}}, "Stored."),
+                       {"201": _json({"type": "object", "properties": {"source": _ref("Source"),
+                                                                       "http_request_id": _HTTP_REQUEST_ID}}, "Stored."),
                         "415": _json(_ref("Error"), "Unsupported content type.")},
                        requestBody={"content": {"application/x-hdf5": {"schema": {"type": "string",
                                                                                    "format": "binary"}}}}),

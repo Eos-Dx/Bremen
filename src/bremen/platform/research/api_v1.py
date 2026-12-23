@@ -73,6 +73,11 @@ EVALUATED, NOT_EVALUABLE, UNAVAILABLE = "EVALUATED", "NOT_EVALUABLE", "UNAVAILAB
 SOURCE_RESEARCH = "research_source"
 SOURCE_ENGINEERING = "engineering_check"
 ENGINEERING_LABEL = "ENGINEERING_CHECK_ONLY"
+# Result.extractor.status
+EXTRACTOR_SELECTED = "SELECTED"
+EXTRACTOR_NOT_APPLICABLE = "NOT_APPLICABLE_RELEASE_FIXTURE"  # fixture is already Worker input
+EXTRACTOR_UNAVAILABLE = "UNAVAILABLE"
+EXTRACTOR_STATUSES = (EXTRACTOR_SELECTED, EXTRACTOR_NOT_APPLICABLE, EXTRACTOR_UNAVAILABLE)
 STUDY_AUTHORIZATION_REQUIRED = "study_authorization_required"
 
 
@@ -362,6 +367,7 @@ class ResearchJob:
     payload_sha256: str
     model_id: str
     source: dict[str, Any]
+    model: dict[str, Any] = field(default_factory=dict)
     status: str = QUEUED
     created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
     started_at: str | None = None
@@ -388,6 +394,7 @@ class ResearchJob:
             "started_at": self.started_at,
             "finished_at": self.finished_at,
             "model_id": self.model_id,
+            "model": dict(self.model),
             "input": dict(self.source),
             "input_label": ENGINEERING_LABEL if engineering else "REAL_H5_SOURCE",
             "ranking_eligible": (not engineering) and self.outcome in (EVALUATED, "PARTIAL"),
@@ -456,7 +463,7 @@ def submit_job(catalog: ResearchCatalog, owner: str, body: Any) -> tuple[Researc
         if existing.payload_sha256 != payload_sha256:
             raise ResearchCatalogError("idempotency_conflict", 409)
         return existing, False
-    catalog.entry(model_id)  # 404 before queuing
+    entry = catalog.entry(model_id)  # 404 before queuing
     h = hooks()
     if source["kind"] == SOURCE_RESEARCH:
         try:
@@ -464,7 +471,9 @@ def submit_job(catalog: ResearchCatalog, owner: str, body: Any) -> tuple[Researc
         except ResearchSourceError as exc:
             raise ResearchCatalogError(exc.category, exc.status_code) from None
     job = ResearchJob(job_id="rj-" + uuid.uuid4().hex, owner=owner, request_id=request_id,
-                      payload_sha256=payload_sha256, model_id=model_id, source=source)
+                      payload_sha256=payload_sha256, model_id=model_id, source=source,
+                      model=_model_identity(entry))
+    job.context = {"model": dict(job.model)}
     with _jobs_lock:
         raced = _idempotency.get((owner, request_id))
         if raced is not None and raced in _jobs:
@@ -548,12 +557,17 @@ def _run_job(catalog: ResearchCatalog, job: ResearchJob) -> None:
         job.finished_at = datetime.now(UTC).isoformat()
 
 
-def _context(entry: Any, contract: ReleaseContract) -> dict[str, Any]:
+def _model_identity(entry: Any) -> dict[str, Any]:
+    """Catalog identity of the requested model (no release download, no source read)."""
     release = entry.get_runtime_release() or {}
+    return {"model_id": entry.model_id, "model_version": entry.model_version,
+            "release_id": release.get("release_id"),
+            "catalog_release_digest": release.get("manifest_sha256")}
+
+
+def _context(entry: Any, contract: ReleaseContract) -> dict[str, Any]:
     return {
-        "model": {"model_id": entry.model_id, "model_version": entry.model_version,
-                  "release_id": release.get("release_id"),
-                  "catalog_release_digest": release.get("manifest_sha256")},
+        "model": _model_identity(entry),
         "feature_schema": contract.feature_schema(),
         "preprocessing": contract.preprocessing(),
         "frozen_threshold": contract.frozen_threshold(),
@@ -576,8 +590,24 @@ def _score(value: Any) -> float | None:
     return value if math.isfinite(value) and 0.0 <= value <= 1.0 else None
 
 
+def extractor_view(identity: Mapping[str, Any] | None, *, status: str | None = None,
+                   contract_id: Any = None) -> dict[str, Any]:
+    """Declared ``Result.extractor`` object (every key always present)."""
+    identity = identity if isinstance(identity, Mapping) else {}
+    if status is None:
+        status = EXTRACTOR_SELECTED if identity.get("extractor_id") else EXTRACTOR_UNAVAILABLE
+    return {
+        "status": status,
+        "contract_id": identity.get("contract_id", contract_id),
+        "extractor_id": identity.get("extractor_id"),
+        "version": identity.get("version"),
+        "lineage_digest": identity.get("lineage_sha256"),
+        "entry_point": identity.get("entry_point"),
+    }
+
+
 def _result(job: ResearchJob, contract: ReleaseContract, *, unit_id: str, workflow: Mapping[str, Any] | None,
-            input_source: Mapping[str, Any], extractor: Mapping[str, Any] | None, qc: Mapping[str, Any],
+            input_source: Mapping[str, Any], extractor: Mapping[str, Any], qc: Mapping[str, Any],
             provenance: Mapping[str, Any], not_evaluable: Iterable[str] = ()) -> dict[str, Any]:
     """One structured result; unavailable values stay ``None`` with reasons."""
     ctx = job.context
@@ -591,8 +621,8 @@ def _result(job: ResearchJob, contract: ReleaseContract, *, unit_id: str, workfl
         "executed_release": executed,
         "input_source": dict(input_source),
         "feature_schema": ctx["feature_schema"],
-        "extractor": dict(extractor) if extractor else None,
-        "lineage_sha256": (extractor or {}).get("lineage_sha256"),
+        "extractor": dict(extractor),
+        "lineage_sha256": extractor.get("lineage_digest"),
         "preprocessing": ctx["preprocessing"],
         "research_score": None,
         "research_score_kind": "research_score_not_clinical_probability",
@@ -649,12 +679,14 @@ def _run_engineering_check(catalog: ResearchCatalog, job: ResearchJob, contract:
                     "synthetic": True, "label": ENGINEERING_LABEL}
     job.provenance = {"engineering_run_id": run["run_id"], "golden_reference": run.get("golden_reference"),
                       "runtime_release": run.get("runtime_release")}
+    extractor = extractor_view(None, status=EXTRACTOR_NOT_APPLICABLE,
+                               contract_id=contract.feature_vector.get("feature_set"))
     if run["status"] != "completed":
         job.results = [_result(job, contract, unit_id=fixture_id, workflow={"status": "failed", "error": run["error"]},
-                               input_source=input_source, extractor=None, qc={}, provenance=job.provenance)]
+                               input_source=input_source, extractor=extractor, qc={}, provenance=job.provenance)]
         return
     job.results = [_result(job, contract, unit_id=fixture_id, workflow=run["result"], input_source=input_source,
-                           extractor={"status": "not_applicable_release_fixture_is_worker_input"},
+                           extractor=extractor,
                            qc={}, provenance=job.provenance)]
 
 
@@ -680,7 +712,7 @@ def _run_research_source(catalog: ResearchCatalog, job: ResearchJob, contract: R
     provenance = dict(prep.provenance)
     provenance["study_id"] = authorization.study_id
     job.provenance = provenance
-    extractor = provenance.get("extractor")
+    extractor = extractor_view(provenance.get("extractor"))
     if prep.status != STATUS_OK and not prep.units:
         job.outcome = UNAVAILABLE
         job.results = []

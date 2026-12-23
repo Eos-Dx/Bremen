@@ -81,10 +81,26 @@ refused with `403 study_authorization_required`.
 same `model_id` + `source` returns the existing job (`200`); a different payload
 returns `409 idempotency_conflict`.
 
+### Response envelope
+
+Every successful v1 response carries `http_request_id` (echo of the
+`X-Request-ID` header for that HTTP exchange). It is distinct from a job's
+`request_id`, which is always the client idempotency key.
+
 ### Job result
 
 `status`: `QUEUED` → `RUNNING` → `COMPLETED` | `REFUSED` | `FAILED`.
-For `COMPLETED`, `outcome` is `EVALUATED`, `PARTIAL`, `NOT_EVALUABLE` or `UNAVAILABLE`.
+`outcome` is set only for `COMPLETED` (`EVALUATED`, `PARTIAL`, `NOT_EVALUABLE`,
+`UNAVAILABLE`) and is `null` otherwise; `refusal` (`{code, reason}`) only for
+`REFUSED`; `error` only for `FAILED`.
+
+Every job carries `model_id` and `model` (`model_id`, `model_version`,
+`release_id`, `catalog_release_digest`), resolved from the catalog at
+submission without reading the source, so a `REFUSED` job still names the
+model version and release. `context.model` repeats it; once the job runs,
+`context` also carries the feature schema, preprocessing, frozen threshold,
+qualification and (real sources) preparation status. All Job and Result keys
+are always present (`required` in the OpenAPI document).
 
 Each entry of `results[]` (one per analysis unit) carries:
 
@@ -95,7 +111,7 @@ Each entry of `results[]` (one per analysis unit) carries:
 | `executed_release` | release manifest digest the Worker executed (`attribution: WORKER_VERIFIED`, from the validated `bremen.worker.v1` result), else `NO_WORKER_EXECUTION` |
 | `input_source` | `kind`, `source_id`, `source_sha256` |
 | `feature_schema` | feature contract id, dimensions, ordering digest, aggregation |
-| `extractor`, `lineage_sha256` | extractor identity and preprocessing-lineage digest |
+| `extractor`, `lineage_sha256` | extractor object (`status`, `contract_id`, `extractor_id`, `version`, `lineage_digest`, `entry_point`) and the lineage digest (= `extractor.lineage_digest`) |
 | `preprocessing` | preprocessing release / hashes declared by the release |
 | `research_score` | research-only score (`research_score_kind: research_score_not_clinical_probability`) |
 | `predicted_class`, `registered_class_label` | class registered by the model output contract |
@@ -106,6 +122,14 @@ A result that cannot be produced (Worker rejection, missing score, threshold
 mismatch, missing Worker release identity, not-evaluable unit) has
 `research_score`, `predicted_class` and `threshold_applied` set to `null` with
 reasons. **It is never a negative result.**
+
+### `extractor.status`
+
+| Value | Meaning |
+|---|---|
+| `SELECTED` | The installed extractor selected by the release feature contract id produced the Worker input. |
+| `NOT_APPLICABLE_RELEASE_FIXTURE` | Engineering check: the release fixture already is Worker input; identity fields and `lineage_sha256` are `null`. |
+| `UNAVAILABLE` | No extractor identity is available for the unit. |
 
 ## UI
 

@@ -444,6 +444,8 @@ def test_idempotency_same_payload_same_job_different_payload_conflict(api):
     again = _job(api, {"kind": "research_source", "source_id": sid}, request_id="req-idem-0001")
     assert first.status_code == 202 and again.status_code == 200
     assert first.json()["job_id"] == again.json()["job_id"]
+    assert first.json()["request_id"] == again.json()["request_id"] == "req-idem-0001"
+    assert first.json()["http_request_id"] != "req-idem-0001"
     conflict = _job(api, {"kind": "engineering_check", "fixture_id": "SYN-ACCEPT-01"}, request_id="req-idem-0001")
     assert conflict.status_code == 409 and conflict.json()["error"] == "idempotency_conflict"
     other = _job(api, {"kind": "engineering_check", "fixture_id": "SYN-ACCEPT-01"}, request_id="req-idem-0002")
@@ -492,7 +494,8 @@ def test_authorized_real_source_job_returns_structured_results(api):
                                           "source_sha256": api.digest, "synthetic": False}
         assert result["feature_schema"]["feature_contract_id"] == CONTRACT
         assert result["extractor"]["extractor_id"] == "synthetic-extractor"
-        assert result["lineage_sha256"] == result["extractor"]["lineage_sha256"]
+        assert result["extractor"]["status"] == "SELECTED" and result["extractor"]["contract_id"] == CONTRACT
+        assert result["lineage_sha256"] == result["extractor"]["lineage_digest"]
         assert result["preprocessing"]["preprocessing_release"] == "synthetic-preprocessing-0.0.1"
         assert result["research_score"] == 0.75 and result["predicted_class"] == 1
         assert result["research_score_kind"] == "research_score_not_clinical_probability"
@@ -571,6 +574,10 @@ def test_engineering_check_is_labelled_and_excluded_from_ranking(api):
     assert result["input_source"]["synthetic"] is True and result["input_source"]["label"] == "ENGINEERING_CHECK_ONLY"
     assert result["executed_release"]["manifest_digest"] == WORKER_DIGEST
     assert result["frozen_threshold"]["value"] == THRESHOLD
+    assert result["extractor"] == {"status": "NOT_APPLICABLE_RELEASE_FIXTURE", "contract_id": CONTRACT,
+                                   "extractor_id": None, "version": None, "lineage_digest": None,
+                                   "entry_point": None}
+    assert result["lineage_sha256"] is None
 
 
 # --- UI: unified selector, research page, MRI unchanged ----------------------------
@@ -619,3 +626,50 @@ def test_openapi_document_is_served_committed_and_complete(api):
     documented = {(m.upper(), p) for p, ops in served["paths"].items() for m in ops}
     declared = {(m, p) for m, p in RESEARCH_ROUTES if p.startswith(V1) and not p.endswith("openapi.json")}
     assert documented == declared
+
+
+# --- documents conform to the declared OpenAPI schemas ------------------------------
+
+
+def _check(doc, name, schemas, where):
+    schema = schemas[name]
+    missing = set(schema.get("required", ())) - set(doc)
+    undeclared = set(doc) - set(schema["properties"])
+    assert not missing and not undeclared, (where, name, sorted(missing), sorted(undeclared))
+    for key, prop in schema["properties"].items():
+        if "enum" in prop and key in doc:
+            assert doc[key] in prop["enum"], (where, key, doc[key])
+
+
+def _conforms(job):
+    from bremen.api.http.routers.research_v1 import openapi_document
+
+    schemas = openapi_document()["components"]["schemas"]
+    _check(job, "Job", schemas, job["job_id"])
+    _check(job["model"], "JobModel", schemas, "job.model")
+    _check(job["context"]["model"], "JobModel", schemas, "context.model")
+    if job["refusal"] is not None:
+        _check(job["refusal"], "Refusal", schemas, "refusal")
+    assert (job["outcome"] is not None) == (job["status"] == "COMPLETED")
+    for result in job["results"]:
+        _check(result, "Result", schemas, result["analysis_unit_id"])
+        _check(result["extractor"], "Extractor", schemas, "extractor")
+
+
+def test_refused_job_carries_model_identity_without_reading_the_source(api):
+    job = _job(api, {"kind": "research_source", "source_id": _source_id(api)}).json()
+    assert job["status"] == "REFUSED" and job["outcome"] is None
+    assert job["model_id"] == MODEL_ID
+    assert job["model"] == {"model_id": MODEL_ID, "model_version": "1", "release_id": RELEASE_ID,
+                            "catalog_release_digest": api.manifest_digest}
+    assert job["context"]["model"] == job["model"]
+    assert api.extractor.calls == [] and api.runtime.calls == [] and api.cache.installs == 0
+    _conforms(job)
+
+
+def test_job_and_result_documents_match_the_declared_schemas(api):
+    _conforms(_job(api, {"kind": "engineering_check", "fixture_id": "SYN-ACCEPT-01"}, request_id="req-eng-0001").json())
+    _authorize(api)
+    _conforms(_job(api, {"kind": "research_source", "source_id": _source_id(api)}, request_id="req-ok-00001").json())
+    api.runtime.fail = "REJ_SHAPE"
+    _conforms(_job(api, {"kind": "research_source", "source_id": _source_id(api)}, request_id="req-una-0001").json())

@@ -19,6 +19,59 @@
         ],
         "type": "object"
       },
+      "Extractor": {
+        "additionalProperties": false,
+        "description": "Feature extractor that produced the unit's Worker input. status SELECTED: the installed extractor selected by the release feature contract id; NOT_APPLICABLE_RELEASE_FIXTURE: engineering check, the release fixture is already Worker input (identity fields null); UNAVAILABLE: no extractor identity.",
+        "properties": {
+          "contract_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entry_point": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "extractor_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lineage_digest": {
+            "description": "SHA-256 of the extractor lineage.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "enum": [
+              "SELECTED",
+              "NOT_APPLICABLE_RELEASE_FIXTURE",
+              "UNAVAILABLE"
+            ]
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "contract_id",
+          "extractor_id",
+          "version",
+          "lineage_digest",
+          "entry_point"
+        ],
+        "type": "object"
+      },
       "FrozenThreshold": {
         "description": "Read from the verified release; never hard-coded or tuned.",
         "properties": {
@@ -107,13 +160,33 @@
           "clinical_use": {
             "const": "NOT_AUTHORIZED"
           },
+          "context": {
+            "$ref": "#/components/schemas/JobContext"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
           "error": {
+            "description": "Set only when status is FAILED.",
             "type": [
               "string",
               "null"
             ]
           },
+          "finished_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "http_request_id": {
+            "description": "Id of this HTTP exchange (echo of X-Request-ID); added to every successful v1 response; never the job's request_id.",
+            "type": "string"
+          },
           "input": {
+            "description": "The submitted source (JobRequest.source).",
             "type": "object"
           },
           "input_label": {
@@ -125,8 +198,21 @@
           "job_id": {
             "type": "string"
           },
+          "model": {
+            "$ref": "#/components/schemas/JobModel"
+          },
+          "model_id": {
+            "type": "string"
+          },
           "outcome": {
-            "description": "EVALUATED | PARTIAL | NOT_EVALUABLE | UNAVAILABLE (COMPLETED jobs).",
+            "description": "Set only when status is COMPLETED; null otherwise.",
+            "enum": [
+              "EVALUATED",
+              "PARTIAL",
+              "NOT_EVALUABLE",
+              "UNAVAILABLE",
+              null
+            ],
             "type": [
               "string",
               "null"
@@ -142,13 +228,18 @@
             "type": "boolean"
           },
           "refusal": {
-            "description": "e.g. {code: study_authorization_required}",
-            "type": [
-              "object",
-              "null"
+            "description": "Set only when status is REFUSED.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Refusal"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "request_id": {
+            "description": "The client idempotency key from JobRequest.",
             "type": "string"
           },
           "research_only": {
@@ -163,6 +254,13 @@
           "schema": {
             "const": "bremen.research-result.v1"
           },
+          "started_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "status": {
             "enum": [
               "QUEUED",
@@ -173,6 +271,92 @@
             ]
           }
         },
+        "required": [
+          "schema",
+          "job_id",
+          "request_id",
+          "payload_sha256",
+          "status",
+          "outcome",
+          "refusal",
+          "error",
+          "created_at",
+          "started_at",
+          "finished_at",
+          "model_id",
+          "model",
+          "input",
+          "input_label",
+          "ranking_eligible",
+          "context",
+          "results",
+          "provenance",
+          "research_only",
+          "clinical_use"
+        ],
+        "type": "object"
+      },
+      "JobContext": {
+        "description": "Always carries model; once the job runs also feature_schema, preprocessing, frozen_threshold, qualification, release_contract and (real sources) preparation.",
+        "properties": {
+          "feature_schema": {
+            "type": "object"
+          },
+          "frozen_threshold": {
+            "$ref": "#/components/schemas/FrozenThreshold"
+          },
+          "model": {
+            "$ref": "#/components/schemas/JobModel"
+          },
+          "preparation": {
+            "type": "object"
+          },
+          "preprocessing": {
+            "type": "object"
+          },
+          "qualification": {
+            "$ref": "#/components/schemas/Qualification"
+          },
+          "release_contract": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "type": "object"
+      },
+      "JobModel": {
+        "description": "Catalog identity of the requested model, resolved at submission without reading the source (present on REFUSED jobs too).",
+        "properties": {
+          "catalog_release_digest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model_id": {
+            "type": "string"
+          },
+          "model_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "release_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "model_id",
+          "model_version",
+          "release_id",
+          "catalog_release_digest"
+        ],
         "type": "object"
       },
       "JobRequest": {
@@ -243,6 +427,10 @@
           "frozen_threshold": {
             "$ref": "#/components/schemas/FrozenThreshold"
           },
+          "http_request_id": {
+            "description": "Id of this HTTP exchange (echo of X-Request-ID); added to every successful v1 response; never the job's request_id.",
+            "type": "string"
+          },
           "input_requirements": {
             "$ref": "#/components/schemas/InputRequirements"
           },
@@ -281,6 +469,10 @@
       },
       "ModelList": {
         "properties": {
+          "http_request_id": {
+            "description": "Id of this HTTP exchange (echo of X-Request-ID); added to every successful v1 response; never the job's request_id.",
+            "type": "string"
+          },
           "models": {
             "items": {
               "$ref": "#/components/schemas/Model"
@@ -326,6 +518,22 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "Refusal": {
+        "properties": {
+          "code": {
+            "description": "The blocker, e.g. study_authorization_required.",
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "reason"
+        ],
         "type": "object"
       },
       "RequiredExtractor": {
@@ -391,10 +599,7 @@
             "type": "object"
           },
           "extractor": {
-            "type": [
-              "object",
-              "null"
-            ]
+            "$ref": "#/components/schemas/Extractor"
           },
           "feature_schema": {
             "type": "object"
@@ -479,6 +684,9 @@
               "null"
             ]
           },
+          "research_score_kind": {
+            "const": "research_score_not_clinical_probability"
+          },
           "status": {
             "enum": [
               "EVALUATED",
@@ -493,6 +701,27 @@
             ]
           }
         },
+        "required": [
+          "analysis_unit_id",
+          "status",
+          "reasons",
+          "model",
+          "executed_release",
+          "input_source",
+          "feature_schema",
+          "extractor",
+          "lineage_sha256",
+          "preprocessing",
+          "research_score",
+          "research_score_kind",
+          "predicted_class",
+          "registered_class_label",
+          "frozen_threshold",
+          "threshold_applied",
+          "qc",
+          "provenance",
+          "qualification"
+        ],
         "type": "object"
       },
       "SchemaDetection": {
@@ -500,6 +729,10 @@
           "compatibility": {
             "description": "Aggregate inventory report only (counts, roles, PONI coverage, QC); no patient-level fields.",
             "type": "object"
+          },
+          "http_request_id": {
+            "description": "Id of this HTTP exchange (echo of X-Request-ID); added to every successful v1 response; never the job's request_id.",
+            "type": "string"
           },
           "model_compatibility": {
             "type": "object"
@@ -551,6 +784,10 @@
               "local",
               "hosted"
             ]
+          },
+          "http_request_id": {
+            "description": "Id of this HTTP exchange (echo of X-Request-ID); added to every successful v1 response; never the job's request_id.",
+            "type": "string"
           },
           "sources": {
             "items": {
@@ -945,6 +1182,10 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "http_request_id": {
+                      "description": "Id of this HTTP exchange (echo of X-Request-ID); added to every successful v1 response; never the job's request_id.",
+                      "type": "string"
+                    },
                     "source": {
                       "$ref": "#/components/schemas/Source"
                     }
