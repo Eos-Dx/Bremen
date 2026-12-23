@@ -25,4 +25,9 @@ RESEARCH_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/demo/api/research/v1/batches"),
     ("GET", "/demo/api/research/v1/batches/{batch_id}"),
     ("POST", "/demo/api/research/v1/evaluations"),
+    # Additive: research models on the existing hosted H5 catalog (separate prefix; v1 unchanged)
+    ("GET", "/demo/api/research/hosted/v1/openapi.json"),
+    ("GET", "/demo/api/research/hosted/v1/sources/{source_id}/compatibility"),
+    ("POST", "/demo/api/research/hosted/v1/jobs"),
+    ("GET", "/demo/api/research/hosted/v1/jobs/{job_id}"),
 })

@@ -92,3 +92,23 @@ def test_mri_flow_untouched_when_research_inactive():
     assert "_authFetch(baseUrl+'/demo/api/jobs'" in start
     assert "body.source_id=selectedSource.id" in start
     assert "fetch(baseUrl+'/demo/api/models')" in js
+
+
+def test_hosted_patients_list_and_additive_hosted_research_path():
+    js = _js()
+    assert "var RH=baseUrl+'/demo/api/research/hosted/v1';" in js
+    hosted = js[js.index("function researchLoadHostedSources("):js.index("function researchSelectSource(")]
+    # Reuses the existing hosted catalog; no duplicate catalog endpoint.
+    assert "rJson(baseUrl+'/demo/api/h5/containers')" in hosted
+    assert 'data-source-kind="hosted"' in hosted
+    sources = js[js.index("function researchLoadSources(){"):js.index("function researchLoadHostedSources(")]
+    assert "researchLoadHostedSources(code)" in sources
+    compat = js[js.index("function researchCheckCompatibility(){"):js.index("function researchUpdateReadiness(")]
+    assert "RH+'/sources/'" in compat and "/compatibility?model_id=" in compat
+    start = js[js.index("function researchStart(){"):js.index("function researchPoll(")]
+    assert "hosted?RH+'/jobs':RV1+'/jobs'" in start and "'hosted_h5_source'" in start
+    assert "/demo/api/jobs" not in start
+    assert "rJobBase(jobId)+'/jobs/'" in js
+    for code in ("hosted_source_unavailable", "hosted_h5_storage_not_configured", "hosted_source_too_large",
+                 "hosted_source_read_failed", "no_hosted_containers"):
+        assert f"{code}:'" in js

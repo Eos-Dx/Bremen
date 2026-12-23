@@ -1031,6 +1031,10 @@ function markPipelineComplete(){
 // refusals as BLOCKED workflow states with the code kept next to the text.
 // ---------------------------------------------------------------------------
 var RV1=baseUrl+'/demo/api/research/v1';
+// Existing hosted H5 catalog (GET /demo/api/h5/containers) runs through the additive
+// hosted research path under the existing hosted access and data-processing policy.
+var RH=baseUrl+'/demo/api/research/hosted/v1';
+function rJobBase(jobId){return String(jobId||'').indexOf('rh-')===0?RH:RV1}
 var RESEARCH_HISTORY_KEY='bremen_research_runs';
 var research={active:false,models:[],model:null,detail:null,source:null,compat:null,pipelineHtml:null,seq:0,jobId:null};
 var RESEARCH_BLOCKED={
@@ -1051,7 +1055,13 @@ var RESEARCH_BLOCKED={
   HELD:'Scoring is on hold for this model by the release owner; no score is produced.',
   NOT_COMPATIBLE:'The container does not satisfy the model feature contract.',
   NOT_EVALUABLE:'The container has no unit that can be evaluated under the model feature contract.',
-  UNSUPPORTED_SCHEMA:'The container schema is not supported.'
+  UNSUPPORTED_SCHEMA:'The container schema is not supported.',
+  hosted_source_unavailable:'The selected hosted container is no longer available. Refresh the Patients List.',
+  hosted_h5_storage_not_configured:'No hosted H5 storage is configured on this deployment.',
+  hosted_source_too_large:'The selected hosted container exceeds the configured size limit.',
+  hosted_source_read_failed:'The hosted container could not be read from storage. Retry.',
+  no_hosted_containers:'The hosted Patients List is empty.',
+  research_job_failed:'The research job failed before producing results.'
 };
 function rEsc(s){return String(s===undefined||s===null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function rBlockedText(code){return RESEARCH_BLOCKED[code]||'Refused by the Research API.'}
@@ -1066,7 +1076,7 @@ function rRequestId(){
 }
 var RESEARCH_STAGES=[
   ['rstage-release','Release manifest verified','Model id, version, release digest and frozen threshold read from the verified release.'],
-  ['rstage-source','Authorized source selected','Only sources listed by the Research API (study authorization + deployment policy) are offered.'],
+  ['rstage-source','Authorized source selected','Sources listed by the Research API, or the existing hosted Patients List under the hosted access and data-processing policy.'],
   ['rstage-compat','Input compatibility','Container schema and the selected model feature contract are checked before execution.'],
   ['rstage-accepted','Research request accepted','The Research API accepted (or refused) the job; refusals are shown as BLOCKED.'],
   ['rstage-runner','Model Runner execution','The Worker installs and executes the verified release.'],
@@ -1164,6 +1174,7 @@ function researchLoadSources(){
   rJson(RV1+'/sources').then(function(x){
     if(x.s!==200||!(x.d.sources||[]).length){
       var code=(x.s!==200?(x.d.error||String(x.s)):(x.d.blocker||'no_authorized_sources'));
+      if(x.s===200||code==='research_sources_refused_on_hosted_deployment'){researchLoadHostedSources(code);return}
       if(status){status.textContent='BLOCKED';status.className='cr-badge unavailable'}
       if(list){list.innerHTML='<li class="cr-empty"><code>'+rEsc(code)+'</code> \u2014 '+rEsc(RESEARCH_BLOCKED[code]||'No authorized real H5 source is available. Synthetic data is not substituted.')+'</li>'}
       rStage('rstage-source','blocked',code+' \u2014 '+(RESEARCH_BLOCKED[code]||'No authorized real H5 source is available.'));
@@ -1183,11 +1194,36 @@ function researchLoadSources(){
     researchUpdateReadiness();
   }).catch(function(){if(list){list.innerHTML='<li class="cr-empty">Research sources unavailable.</li>'}});
 }
+function researchLoadHostedSources(v1code){
+  var list=document.getElementById('cr-container-list');var status=document.getElementById('cr-catalog-status');
+  rJson(baseUrl+'/demo/api/h5/containers').then(function(x){
+    var cs=(x.s===200?(x.d.containers||[]):[]);
+    if(!cs.length){
+      var code=x.s!==200?(x.d.error||String(x.s)):(x.d.storage==='not_configured'?'hosted_h5_storage_not_configured':'no_hosted_containers');
+      if(status){status.textContent='BLOCKED';status.className='cr-badge unavailable'}
+      if(list){list.innerHTML='<li class="cr-empty"><code>'+rEsc(code)+'</code> \u2014 '+rEsc(rBlockedText(code))+(v1code?' <span class="cr-research-note">(Research API v1: <code>'+rEsc(v1code)+'</code>)</span>':'')+'</li>'}
+      rStage('rstage-source','blocked',code+' \u2014 '+rBlockedText(code));
+      researchUpdateReadiness();return;
+    }
+    if(status){status.textContent=cs.length+' patient(s) \u00B7 hosted Patients List';status.className='cr-badge available'}
+    if(list){list.innerHTML=cs.map(function(c){
+      var sel=research.source&&research.source.id===c.source_id;
+      var name=c.patient_display_name||c.display_name||c.source_id;
+      return '<li class="cr-container-item'+(sel?' selected':'')+'" data-source-id="'+rEsc(c.source_id)+'" data-source-kind="hosted" data-sname="'+rEsc(name)+'" tabindex="0" role="button" aria-current="'+(sel?'true':'false')+'"><span class="cr-container-name">'+rEsc(name)+'</span><span class="cr-container-meta">'+rEsc(c.size_bytes)+' bytes \u00B7 hosted H5 \u00B7 research only</span></li>';
+    }).join('')}
+    document.querySelectorAll('.cr-container-item').forEach(function(item){
+      var pick=function(){researchSelectSource(item)};
+      item.addEventListener('click',pick);
+      item.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();pick()}});
+    });
+    researchUpdateReadiness();
+  }).catch(function(){if(list){list.innerHTML='<li class="cr-empty">Hosted Patients List unavailable.</li>'}});
+}
 function researchSelectSource(item){
   document.querySelectorAll('.cr-container-item').forEach(function(i){i.classList.remove('selected');i.setAttribute('aria-current','false')});
   item.classList.add('selected');item.setAttribute('aria-current','true');
   var sid=item.getAttribute('data-source-id');
-  research.source={id:sid,name:item.getAttribute('data-sname')};research.compat=null;
+  research.source={id:sid,name:item.getAttribute('data-sname'),kind:item.getAttribute('data-source-kind')==='hosted'?'hosted':'research'};research.compat=null;
   var ss=document.getElementById('cr-source-status');if(ss){ss.textContent='Research source: '+research.source.name;ss.className='cr-source-status'}
   rStage('rstage-source','completed','Selected: '+research.source.name);
   researchCheckCompatibility();
@@ -1196,7 +1232,9 @@ function researchCheckCompatibility(){
   if(!research.source||!research.model)return;
   rStage('rstage-compat','active');research.compat=null;researchUpdateReadiness();
   var sid=research.source.id;
-  rJson(RV1+'/sources/'+encodeURIComponent(sid)+'/schema?model_id='+encodeURIComponent(research.model)).then(function(x){
+  var curl=research.source.kind==='hosted'?RH+'/sources/'+encodeURIComponent(sid)+'/compatibility?model_id='+encodeURIComponent(research.model)
+    :RV1+'/sources/'+encodeURIComponent(sid)+'/schema?model_id='+encodeURIComponent(research.model);
+  rJson(curl).then(function(x){
     if(!research.source||research.source.id!==sid)return;
     if(x.s!==200){research.compat='BLOCKED';rBlocked('rstage-compat',x.d.error||String(x.s));researchUpdateReadiness();return}
     var c=x.d.compatibility||{};var mc=x.d.model_compatibility||{};
@@ -1222,8 +1260,9 @@ function researchStart(){
   setState('submitting');rStage('rstage-accepted','active');researchUpdateReadiness();
   // Full-container research run (no unit selection): the explicit Analyze click on one
   // authorized source is the confirmation; the server enforces every gate.
-  var body={request_id:rRequestId(),model_id:research.model,source:{kind:'research_source',source_id:research.source.id}};
-  rJson(RV1+'/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(x){
+  var hosted=research.source.kind==='hosted';
+  var body={request_id:rRequestId(),model_id:research.model,source:{kind:hosted?'hosted_h5_source':'research_source',source_id:research.source.id}};
+  rJson(hosted?RH+'/jobs':RV1+'/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(x){
     if(x.s!==202&&x.s!==200){rBlocked('rstage-accepted',x.d.error||String(x.s));researchUpdateReadiness();return}
     research.jobId=x.d.job_id;rStage('rstage-accepted','completed','Job '+String(x.d.job_id||'').substring(0,12));
     researchRemember({job_id:x.d.job_id,model_id:research.model,source:research.source.name,created_at:new Date().toISOString(),status:'QUEUED'});
@@ -1231,7 +1270,7 @@ function researchStart(){
   }).catch(function(){rStage('rstage-accepted','failed','Research API unreachable.');setState('failed');researchUpdateReadiness()});
 }
 function researchPoll(jobId){
-  rJson(RV1+'/jobs/'+encodeURIComponent(jobId)).then(function(x){
+  rJson(rJobBase(jobId)+'/jobs/'+encodeURIComponent(jobId)).then(function(x){
     if(research.jobId!==jobId)return;
     var d=x.d;
     if(x.s===200&&(d.status==='QUEUED'||d.status==='RUNNING')){setTimeout(function(){researchPoll(jobId)},2000);return}
@@ -1281,7 +1320,7 @@ function openResearchRun(jobId){
   if(!research.active)return;
   research.jobId=jobId;rRenderPipeline();resetEventPanel();research.seq=0;
   rStage('rstage-release',research.detail?'completed':'active');
-  rJson(RV1+'/jobs/'+encodeURIComponent(jobId)).then(function(x){if(research.jobId===jobId)researchRenderJob(x.d,x.s)});
+  rJson(rJobBase(jobId)+'/jobs/'+encodeURIComponent(jobId)).then(function(x){if(research.jobId===jobId)researchRenderJob(x.d,x.s)});
 }
 window.onResearchModelSelect=onResearchModelSelect;
 window.openResearchRun=openResearchRun;
