@@ -168,23 +168,30 @@ class FakeCache:
         return InstalledRelease(RELEASE_ID, MODEL_ID, "a" * 64, release_dir, "/bin/false", self.doc)
 
 
+WORKER_DIGEST = "c" * 64
+
+
 class FakeRuntime:
     """Stands in for SubprocessRuntime: accepts the accept fixture, rejects the other."""
 
     def __init__(self):
         self.calls = []
+        # What the real SubprocessRuntime copies from the validated Worker
+        # result envelope; deliberately different from the cache/catalog.
+        self.digest = WORKER_DIGEST
 
     def validate_model_input(self, model_input):
         self.calls.append(("validate", model_input.workflow_id, os.path.basename(model_input.container_path)))
         if "REJECT" in model_input.container_path:
-            return ModelValidation(compatible=False, safe_reason="REJ_SHAPE")
-        return ModelValidation(compatible=True)
+            return ModelValidation(compatible=False, safe_reason="REJ_SHAPE", release_digest=self.digest)
+        return ModelValidation(compatible=True, release_digest=self.digest)
 
     def predict_model(self, model_input, on_features=None):
         self.calls.append(("predict", model_input.workflow_id, os.path.basename(model_input.container_path)))
         return RuntimePrediction(workflow_id=model_input.workflow_id, model_id=MODEL_ID, model_version="1",
                                  result={"probability": 0.75, "prediction": 1, "threshold_applied": 0.5,
-                                         "path": "/should/not/leak"})
+                                         "path": "/should/not/leak"},
+                                 release_digest=self.digest)
 
 
 def _auth(enabled=True):
@@ -384,3 +391,43 @@ def test_production_discovery_default_unchanged():
             {k: v for k, v in data.items() if k != "runtime_release"},
             allowed_workflow_ids=research.RESEARCH_WORKFLOW_IDS, require_runtime_release=True,
         )
+
+
+# ---------------------------------------------------------------------------
+# Runtime release attribution: the exact manifest digest used by the Worker
+# ---------------------------------------------------------------------------
+
+
+def _run(api, fixture_id):
+    r = api.client.post(f"/demo/api/research/models/{MODEL_ID}/runs", headers=api.headers,
+                        json={"fixture_id": fixture_id})
+    return api.client.get(f"/demo/api/research/runs/{r.json()['run_id']}", headers=api.headers).json()
+
+
+@pytest.mark.parametrize("fixture_id", ["SYN-ACCEPT-01", "SYN-REJECT-01"])
+def test_every_worker_run_records_the_worker_release_digest(api, fixture_id):
+    run = _run(api, fixture_id)
+    assert run["status"] == "completed"
+    # From the Worker result, not from the cache ("a"*64) or catalog state.
+    assert run["runtime_release"] == {"manifest_digest": WORKER_DIGEST, "attribution": "WORKER_VERIFIED",
+                                      "source": "worker_result"}
+    assert run["result"]["payload"]["release_digest"] == WORKER_DIGEST
+
+
+def test_completed_result_without_worker_identity_is_not_reported(api):
+    api.runtime.digest = ""
+    run = _run(api, "SYN-ACCEPT-01")
+    assert run["status"] == "failed" and run["error"] == "release_attribution_missing"
+    assert run["result"] is None
+    assert run["runtime_release"]["attribution"] == "MISSING" and run["runtime_release"]["manifest_digest"] is None
+
+
+def test_failure_before_any_worker_execution_says_so(api, monkeypatch):
+    def broken_install(entry):
+        raise OSError("cache unavailable")
+
+    monkeypatch.setattr(api.cache, "install", broken_install)
+    run = _run(api, "SYN-ACCEPT-01")
+    assert run["status"] == "failed"
+    assert run["runtime_release"] == {"manifest_digest": None, "attribution": "NO_WORKER_EXECUTION", "source": None}
+    assert api.runtime.calls == []

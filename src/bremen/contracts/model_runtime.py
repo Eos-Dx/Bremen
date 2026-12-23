@@ -156,6 +156,9 @@ class ModelValidation:
 
     compatible: bool
     safe_reason: str | None = None
+    #: Release manifest digest the Worker validated against (see
+    #: ``RuntimePrediction.release_digest``); empty for in-process runtimes.
+    release_digest: str = ""
 
 
 @dataclass(frozen=True)
@@ -251,6 +254,12 @@ class RuntimePrediction:
     source_metadata: SourceMetadata = field(default_factory=SourceMetadata)
     model_metadata: ModelMetadata = field(default_factory=ModelMetadata)
     model_metrics: ModelMetrics = field(default_factory=ModelMetrics)
+    #: SHA-256 of the exact release manifest the Worker loaded, taken by the
+    #: platform runtime from the validated ``bremen.worker.v1`` result
+    #: envelope (the Worker refuses a request whose digest differs from the
+    #: manifest bytes it read).  Empty for in-process runtimes.  Never part of
+    #: the Worker's RuntimePrediction wire payload.
+    release_digest: str = ""
 
 
 # ---------------------------------------------------------------------------
