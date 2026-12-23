@@ -211,6 +211,9 @@ function runSource(){
   var sid=document.getElementById('source').value;if(!sid)return;
   var units=selectedUnits();
   if(units.length>MAX_UNITS){setMsg('run-msg','Select at most '+MAX_UNITS+' units.');return}
+  var all=document.getElementById('confirm-all');
+  if(!units.length&&!(all&&all.checked)){
+    setMsg('run-msg','No units selected: tick "Score every unit in the container" to confirm a full-container run, or select units.');return}
   submitJob({kind:'research_source',source_id:sid},units.length?{units:units}:null);
 }
 function listUnits(){
@@ -298,6 +301,7 @@ _RESEARCH_GROUP = """
       <label for="units">Units to score (optional, up to 10; none selected = all units)</label>
       <select id="units" multiple size="6"></select>
     </div>
+    <label class="confirm-all"><input type="checkbox" id="confirm-all"> Score every unit in the container (required when no units are selected)</label>
     <div id="source-msg"></div>
     <p class="start-subtitle" id="schema-msg"></p>
     <dl class="kv" id="schema-kv"></dl>

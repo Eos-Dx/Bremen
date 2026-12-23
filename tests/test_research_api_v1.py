@@ -755,3 +755,12 @@ def test_research_page_offers_preflight_unit_selection(api):
     assert "operation:'preflight'" in html and "{units:units}" in html
     # Units are only offered after an authorized preflight; none selected = default (all units).
     assert html.index('id="units-row" hidden') < html.index('id="source-msg"')
+
+
+def test_research_page_requires_confirmation_for_full_container_run(api):
+    html = api.client.get("/demo/research").text
+    assert 'id="confirm-all"' in html and 'type="checkbox" id="confirm-all"> Score every unit' in html
+    js = html[html.index("function runSource()"):html.index("function listUnits()")]
+    # No units selected and no confirmation -> nothing is submitted.
+    assert js.index("!units.length&&!(all&&all.checked)") < js.index("submitJob(")
+    assert "checked" not in html[html.index('id="confirm-all"') - 40:html.index('id="confirm-all"')]
