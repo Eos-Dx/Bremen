@@ -278,10 +278,11 @@ class SubprocessRuntime:
     def validate_model_input(self, model_input: ModelInput) -> ModelValidation:
         result = self._invoke(operation="validate", model_input=model_input)
         try:
-            return decode_model_validation(result.payload)
+            validation = decode_model_validation(result.payload)
         except WorkerProtocolError:
             obs.worker_error("PROTOCOL_ERROR")
             raise ModelPreprocessingFailedError("worker_result_invalid") from None
+        return dataclasses.replace(validation, release_digest=result.release_digest)
 
     @obs.runtime_operation("predict")
     def predict_model(
@@ -295,10 +296,13 @@ class SubprocessRuntime:
         # on_features is accepted for protocol compatibility and is a no-op.
         result = self._invoke(operation="predict", model_input=model_input)
         try:
-            return decode_runtime_prediction(result.payload)
+            prediction = decode_runtime_prediction(result.payload)
         except WorkerProtocolError:
             obs.worker_error("PROTOCOL_ERROR")
             raise ModelPreprocessingFailedError("worker_result_invalid") from None
+        # Runtime identity comes from the validated Worker result envelope,
+        # never from catalog state or mutable model-version tags.
+        return dataclasses.replace(prediction, release_digest=result.release_digest)
 
     # -- internals ---------------------------------------------------------
 
@@ -330,7 +334,10 @@ class SubprocessRuntime:
         if result.status == "ok":
             return result
         obs.worker_error(result.error.code)
-        raise _map_worker_error(result.error)
+        exc = _map_worker_error(result.error)
+        # The Worker ran against this verified release; keep that identity.
+        exc.release_digest = result.release_digest  # type: ignore[attr-defined]
+        raise exc
 
 
 # ---------------------------------------------------------------------------

@@ -31,6 +31,7 @@ from bremen.contracts.model_runtime import (
     ModelInputInvalidError,
     ModelPreprocessingFailedError,
     ModelRequirements,
+    ModelRuntimeError,
     ModelValidation,
     RuntimePrediction,
 )
@@ -1105,3 +1106,53 @@ class TestAraminaFailureParity:
         assert result.error == "ARAMINA_EXECUTION_FAILED"
         assert result.failure_stage is None
         assert result.preprocessing_diagnostic is None
+
+
+# ---------------------------------------------------------------------------
+# Release identity from the validated Worker result envelope
+# ---------------------------------------------------------------------------
+
+
+def test_prediction_and_validation_carry_the_worker_release_digest(tmp_path, monkeypatch):
+    runtime = _make_runtime(tmp_path, script_body=_OK_PREDICT_BODY, monkeypatch=monkeypatch)
+    assert runtime.predict_model(_model_input(container_path=_staged(tmp_path))).release_digest == DIGEST
+    runtime = _make_runtime(tmp_path, script_body=_OK_VALIDATE_BODY, monkeypatch=monkeypatch)
+    assert runtime.validate_model_input(_model_input(container_path=_staged(tmp_path))).release_digest == DIGEST
+
+
+def test_worker_error_carries_the_worker_release_digest(tmp_path, monkeypatch):
+    body = """\
+result = {
+    "protocol": "bremen.worker.v1",
+    "request_id": request["request_id"],
+    "operation": request["operation"],
+    "model_id": request["model_id"],
+    "release_digest": request["release_digest"],
+    "status": "error",
+    "error": {"code": "INPUT_INVALID", "safe_reason": "REJ_SHAPE"},
+}
+with open(os.path.join(job_dir, "result.json"), "w") as fh:
+    json.dump(result, fh)
+sys.exit(0)
+"""
+    runtime = _make_runtime(tmp_path, script_body=body, monkeypatch=monkeypatch)
+    with pytest.raises(ModelRuntimeError) as exc:
+        runtime.predict_model(_model_input(container_path=_staged(tmp_path)))
+    assert exc.value.release_digest == DIGEST
+
+
+def test_release_digest_never_enters_the_worker_wire_payload():
+    from bremen.contracts.worker_protocol import (
+        encode_model_validation,
+        encode_runtime_prediction,
+    )
+
+    wire = encode_runtime_prediction(RuntimePrediction(workflow_id="bremen", release_digest="d" * 64))
+    assert "release_digest" not in wire
+    assert "release_digest" not in encode_model_validation(ModelValidation(compatible=True, release_digest="d" * 64))
+
+
+def _staged(tmp_path):
+    path = tmp_path / "input.h5"
+    path.write_bytes(b"x")
+    return str(path)

@@ -344,6 +344,44 @@ class ReleaseCache:
         self._check_identity(document, reference, entry)
         return document
 
+    def verified_config(
+        self, entry: Any, relative_path: str, *, manifest: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Fetch one manifest-declared JSON ``config`` file without installing.
+
+        The file must be declared with role ``config`` in the verified
+        manifest; its bytes are checked against the declared SHA-256 (and size
+        when declared) before parsing.  Used to read a release's input
+        requirements (``configs/runtime.json``) for model discovery.
+        """
+        document = manifest if manifest is not None else self.verified_manifest(entry)
+        ref = next(
+            (r for r in document.get("files", ())
+             if r.get("role") == "config" and r.get("relative_path") == relative_path),
+            None,
+        )
+        if ref is None:
+            raise ReleaseCacheError("release_config_missing", relative_path)
+        try:
+            response = self._client().get_object(Bucket=self.bucket, Key=ref["s3_key"])
+            body = response["Body"].read(MAX_MANIFEST_BYTES + 1)
+        except Exception:
+            raise ReleaseCacheError("release_object_missing") from None
+        if not isinstance(body, (bytes, bytearray)) or len(body) > MAX_MANIFEST_BYTES:
+            raise ReleaseCacheError("release_config_invalid", relative_path)
+        size = ref.get("size_bytes")
+        if isinstance(size, int) and len(body) != size:
+            raise ReleaseCacheError("release_file_size_mismatch", relative_path)
+        if hashlib.sha256(bytes(body)).hexdigest() != ref.get("sha256"):
+            raise ReleaseCacheError("release_file_checksum_mismatch", relative_path)
+        try:
+            value = json.loads(bytes(body))
+        except Exception:
+            raise ReleaseCacheError("release_config_invalid", relative_path) from None
+        if not isinstance(value, dict):
+            raise ReleaseCacheError("release_config_invalid", relative_path)
+        return value
+
     def read_ready(self, digest: str) -> dict[str, Any] | None:
         """Return the validated READY marker, or ``None`` when not READY."""
         if not isinstance(digest, str) or not _DIGEST_PATTERN.match(digest):

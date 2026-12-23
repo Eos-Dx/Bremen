@@ -50,28 +50,28 @@ def research_users(config: object, env: dict | None = None) -> frozenset[str]:
     return frozenset(u.strip() for u in raw.split(",") if u.strip())
 
 
-def _is_research_user(request: Request, config: object) -> bool:
-    """The (already validated) bearer token's subject is a research user."""
+def research_subject(request: Request, config: object) -> str | None:
+    """The (already validated) bearer token's subject when it is a research user."""
     from bremen.auth import AuthError, decode_access_token
 
     header = request.headers.get("Authorization", "")
     parts = header.split(None, 1)
     if len(parts) != 2:
-        return False
+        return None
     try:
         claims = decode_access_token(config, parts[1].strip())
     except AuthError:
-        return False
-    return claims.sub in research_users(config)
+        return None
+    return claims.sub if claims.sub in research_users(config) else None
 
 
-def _gate(request: Request) -> tuple[object | None, JSONResponse | None, str]:
-    """Return (catalog, error_response, request_id)."""
+def _is_research_user(request: Request, config: object) -> bool:
+    return research_subject(request, config) is not None
+
+
+def research_access(request: Request) -> tuple[str | None, JSONResponse | None, str]:
+    """Return (research subject, error_response, request_id) — no catalog needed."""
     from bremen.api.http.auth_config import _get_auth_config
-    from bremen.platform.models.research import (
-        ResearchCatalogError,
-        get_research_catalog,
-    )
 
     request_id = _request_id(request)
     config = _get_auth_config()
@@ -80,8 +80,22 @@ def _gate(request: Request) -> tuple[object | None, JSONResponse | None, str]:
     denied = _check_auth_gate(request)
     if denied is not None:
         return None, denied, request_id
-    if not _is_research_user(request, config):
+    subject = research_subject(request, config)
+    if subject is None:
         return None, _error("research_access_denied", 403, request_id), request_id
+    return subject, None, request_id
+
+
+def _gate(request: Request) -> tuple[object | None, JSONResponse | None, str]:
+    """Return (catalog, error_response, request_id)."""
+    from bremen.platform.models.research import (
+        ResearchCatalogError,
+        get_research_catalog,
+    )
+
+    _subject, denied, request_id = research_access(request)
+    if denied is not None:
+        return None, denied, request_id
     try:
         catalog = get_research_catalog()
     except ResearchCatalogError as exc:

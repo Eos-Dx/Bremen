@@ -43,6 +43,7 @@ from datetime import UTC, datetime
 from typing import Any, Self
 
 from bremen.platform.research.feature_extractors import (
+    GEOMETRY_FAMILY_DEFERRED,
     ExtractorRecord,
     FeatureExtractorError,
     SelectedExtractor,
@@ -186,10 +187,14 @@ def _selection(requirements: Mapping[str, Any], feature_vector: Mapping[str, Any
     roles = _string_set(requirements.get("roles"))
     if not roles:
         raise ValueError("requirements_roles_missing")
-    unit_kind = str(feature_vector.get("analysis_unit") or requirements.get("analysis_unit") or "organ")
+    # The analysis unit is a property of the model (release), not of the
+    # extractor: an extractor's own "analysis_unit" names its extraction
+    # granularity (one measurement) and never decides the model's grouping.
+    unit_kind = str(feature_vector.get("analysis_unit") or "organ")
     if unit_kind not in ("organ", "measurement"):
         raise ValueError("analysis_unit_unsupported")
-    policy = str(requirements.get("invalid_measurement_policy") or POLICY_UNIT_NOT_EVALUABLE)
+    policy = str(feature_vector.get("invalid_measurement_policy")
+                 or requirements.get("invalid_measurement_policy") or POLICY_UNIT_NOT_EVALUABLE)
     if policy not in _POLICIES:
         raise ValueError("invalid_measurement_policy_unsupported")
     feature_aggregation = feature_vector.get("feature_aggregation") or requirements.get("feature_aggregation")
@@ -285,8 +290,11 @@ def _extract_one(record: Any, selected: SelectedExtractor, selection: _Selection
     if selection.requires_poni and record.poni is None:
         return _not_evaluable(mid, "poni_missing")
     poni_text = record.poni.text if record.poni is not None else None
-    family = selected.geometry_family(poni_text)
-    if selection.geometry_families is not None and family not in selection.geometry_families:
+    family = selected.geometry_family(poni_text, record.frame.decoded_shape)
+    deferred = family == GEOMETRY_FAMILY_DEFERRED
+    if deferred:
+        family = None  # the extractor derives and guards the family itself
+    elif selection.geometry_families is not None and family not in selection.geometry_families:
         return _not_evaluable(mid, "geometry_family_unsupported", geometry_family=family)
     try:
         frame = read_frame(record)
@@ -306,6 +314,9 @@ def _extract_one(record: Any, selected: SelectedExtractor, selection: _Selection
     except Exception as exc:  # noqa: BLE001 - extractor failure is not a negative
         return _not_evaluable(mid, "extractor_error", geometry_family=family,
                               qc={"exception_class": type(exc).__name__})
+    if deferred and isinstance(result, Mapping) and isinstance(result.get("provenance"), Mapping):
+        reported = result["provenance"].get("geometry_family")
+        family = reported if isinstance(reported, str) and len(reported) <= 64 else None
     return _validate_extract(mid, result, n_features, family)
 
 
@@ -437,13 +448,16 @@ def prepare_research_features(
     extractor_records: Iterable[ExtractorRecord] | None = None,
     read_frame: Callable[[Any], bytes] | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    progress: Callable[[int, int], None] | None = None,
 ) -> FeaturePreparation:
     """Prepare per-analysis-unit Worker feature input for one research run.
 
     ``feature_vector`` is the release ``configs/runtime.json`` ``feature_vector``
     block (``feature_set``, ``n_features``, ``feature_ordering_sha256``,
     ``aggregation`` and optionally ``feature_aggregation``,
-    ``analysis_unit``, ``feature_extractor`` pin).
+    ``analysis_unit``, ``invalid_measurement_policy``, ``feature_extractor``
+    pin).  ``progress(processed, total)`` is called after each extracted
+    measurement (counts only).
     """
     provenance: dict[str, Any] = {
         "schema": PREPARATION_SCHEMA,
@@ -488,6 +502,19 @@ def prepare_research_features(
     except ValueError as exc:
         return _failed("FEATURE_EXTRACTOR_INVALID", (str(exc),), provenance)
     provenance["selection"] = selection.to_dict()
+    provenance["requirements_declared_by"] = dict(selected.requirements.get("declared_by") or {})
+    provenance["aggregation_contract"] = {
+        "analysis_unit": selection.unit_kind,
+        "analysis_unit_source": "release" if feature_vector.get("analysis_unit") else "default",
+        "worker_aggregation": worker_aggregation,
+        "feature_aggregation": selection.feature_aggregation,
+        "worker_rows": ("one_feature_median_row" if selection.feature_aggregation == "median"
+                        else "one_row_per_valid_measurement"),
+        "invalid_measurement_policy": selection.invalid_policy,
+        "invalid_measurement_policy_source": (
+            "release" if feature_vector.get("invalid_measurement_policy")
+            else "extractor" if selected.requirements.get("invalid_measurement_policy") else "default"),
+    }
 
     chosen, skipped = _select(inventory.measurements, selection)
     provenance["selection_skipped"] = skipped
@@ -502,6 +529,8 @@ def prepare_research_features(
     shared = {mid for mid, idx in owners.items() if len(idx) > 1}
 
     units: list[AnalysisUnitFeatures] = []
+    total = sum(len({r.measurement_id for r in members}) for _, members, _ in groups)
+    done = 0
     reader_ctx = _FrameReader(inventory) if read_frame is None else None
     if reader_ctx is not None:
         reader_ctx.__enter__()
@@ -520,8 +549,16 @@ def prepare_research_features(
             blocking = [x for x in reasons if x != "duplicate_frame_within_unit_ignored"]
             if blocking:
                 extracted = [_not_evaluable(mid, "unit_not_evaluable") for mid in unique]
+                done += len(unique)
             else:
-                extracted = [_extract_one(r, selected, selection, n_features, reader) for r in unique.values()]
+                extracted = []
+                for r in unique.values():
+                    extracted.append(_extract_one(r, selected, selection, n_features, reader))
+                    done += 1
+                    if progress is not None:
+                        progress(done, total)
+            if blocking and progress is not None:
+                progress(done, total)
             unit = _build_unit(side, extracted, blocking, selection, n_features, worker_aggregation)
             if "duplicate_frame_within_unit_ignored" in reasons:
                 unit = replace(unit, reasons=unit.reasons + ("duplicate_frame_within_unit_ignored",))

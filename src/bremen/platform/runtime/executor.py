@@ -31,8 +31,12 @@ def execute_model(descriptor, model_input, context=None, checksum=""):
         validation = descriptor.runtime.validate_model_input(model_input)
         if not validation.compatible:
             if validation.safe_reason == "workflow_configuration_required":
-                raise ModelConfigurationRequiredError(validation.safe_reason)
-            raise ModelInputInvalidError(validation.safe_reason or "incompatible")
+                rejected = ModelConfigurationRequiredError(validation.safe_reason)
+            else:
+                rejected = ModelInputInvalidError(validation.safe_reason or "incompatible")
+            # Keep the identity of the release the Worker validated against.
+            rejected.release_digest = getattr(validation, "release_digest", "")  # type: ignore[attr-defined]
+            raise rejected
         if descriptor.bind_patient:
             try:
                 validate_source_binding(

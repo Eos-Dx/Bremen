@@ -50,7 +50,7 @@ def test_inventory_of_combined_container(container):
     report = inv.report
     assert report["counts"] == {"sessions": 3, "sets": 9, "measurements": 9,
                                 "distinct_subject_labels": 1, "sets_without_measurements": 0}
-    assert report["measurements_by_role"] == {"CALIBRATION": 1, "TISSUE": 6, "ANALYTICAL": 2}
+    assert report["measurements_by_role"] == {"CALIBRATION": 1, "TISSUE_SAMPLE": 6, "ANALYTICAL": 2}
     assert report["sessions_by_category"] == {"CALIBRATION": 1, "SAMPLE": 2}
     assert report["frame_formats"] == {"bruker_gfrm": 9}
     assert report["poni"]["sets_without_poni"] == 0
@@ -92,7 +92,7 @@ def test_single_session_and_archive_layouts(tmp_path, layout):
     inv = build_measurement_inventory(path)
     assert inv.status == STATUS_OK
     assert inv.report["counts"]["sessions"] == len(sessions)
-    assert inv.report["measurements_by_role"]["TISSUE"] == 3 * (len(sessions) - (layout == "archive"))
+    assert inv.report["measurements_by_role"]["TISSUE_SAMPLE"] == 3 * (len(sessions) - (layout == "archive"))
 
 
 @pytest.mark.parametrize("fmt,version,reason", [
