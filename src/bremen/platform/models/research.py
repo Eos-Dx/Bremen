@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import threading
 import time
 import uuid
@@ -42,6 +43,7 @@ from bremen.platform.models.registry import ModelRegistry, RegistryModelEntry
 
 _log = logging.getLogger(__name__)
 
+_DIGEST_RE = re.compile(r"[0-9a-f]{64}")
 RESEARCH_WORKFLOW_ID = "xrd-research"
 RESEARCH_WORKFLOW_IDS = frozenset({RESEARCH_WORKFLOW_ID})
 ENV_RESEARCH_CATALOG_URI = "BREMEN_RESEARCH_CATALOG_URI"
@@ -301,6 +303,8 @@ class ResearchRun:
     result: dict[str, Any] | None = None
     error: str | None = None
     reference: dict[str, Any] | None = None
+    release_digest: str | None = None  # from the Worker result envelope only
+    attribution: str = "PENDING"  # WORKER_VERIFIED | NO_WORKER_EXECUTION | MISSING
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -311,6 +315,11 @@ class ResearchRun:
             "golden_reference": self.reference,
             "input_kind": "synthetic_fixture", "research_only": True,
             "clinical_use": CLINICAL_USE,
+            "runtime_release": {
+                "manifest_digest": self.release_digest,
+                "attribution": self.attribution,
+                "source": "worker_result" if self.release_digest else None,
+            },
         }
 
 
@@ -348,6 +357,7 @@ def _project_research(descriptor, prediction, model_input):
         "research_only": True,
         "scientifically_certified": False,
         "result": _safe_scalar_map(prediction.result),
+        "release_digest": getattr(prediction, "release_digest", "") or None,
     }
     return WorkflowResult(descriptor.workflow_id, "completed", payload=payload)
 
@@ -359,7 +369,8 @@ def _research_failure(exc):
     if isinstance(exc, ModelRuntimeError):
         return WorkflowResult(
             RESEARCH_WORKFLOW_ID, "failed",
-            payload={"category": exc.category, "safe_reason": str(exc.safe_reason)},
+            payload={"category": exc.category, "safe_reason": str(exc.safe_reason),
+                     "release_digest": getattr(exc, "release_digest", "") or None},
             error=exc.category,
         )
     return WorkflowResult(RESEARCH_WORKFLOW_ID, "failed", error="research_execution_failed")
@@ -431,12 +442,25 @@ def _execute(catalog: ResearchCatalog, run: ResearchRun, runtime=None) -> None:
             "payload": workflow_result.payload,
             "error": workflow_result.error,
         }
+        digest = (workflow_result.payload or {}).get("release_digest")
+        if _DIGEST_RE.fullmatch(digest or ""):
+            run.release_digest, run.attribution = digest, "WORKER_VERIFIED"
+        elif workflow_result.status == "completed":
+            # A result without the Worker's release identity is not reportable.
+            run.attribution, run.result = "MISSING", None
+            raise ResearchCatalogError("release_attribution_missing", 500)
+        else:
+            run.attribution = "NO_WORKER_EXECUTION"
         run.status = "completed"
     except ResearchCatalogError as exc:
         run.status, run.error = "failed", exc.category
+        if run.attribution == "PENDING":
+            run.attribution = "NO_WORKER_EXECUTION"
     except Exception as exc:  # noqa: BLE001 - never expose internals
         _log.warning("bremen.research.run.failed\tcategory=%s", getattr(exc, "category", type(exc).__name__))
         run.status, run.error = "failed", "research_execution_failed"
+        if run.attribution == "PENDING":
+            run.attribution = "NO_WORKER_EXECUTION"
     finally:
         run.finished_at = datetime.now(UTC).isoformat()
 
