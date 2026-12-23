@@ -370,16 +370,35 @@ def test_upload_prepared_capability_when_explicitly_enabled_locally(api):
     assert r.status_code == 400 and r.json()["error"] == "research_upload_not_hdf5"
 
 
+def test_schema_inspection_requires_a_study_authorization(api):
+    sid = _source_id(api)
+    for params in ({}, {"model_id": MODEL_ID}):
+        r = api.client.get(f"{V1}/sources/{sid}/schema", headers=api.headers, params=params)
+        assert r.status_code == 403 and r.json()["error"] == "study_authorization_required"
+    _authorize(api, digest="0" * 64)  # another container
+    r = api.client.get(f"{V1}/sources/{sid}/schema", headers=api.headers)
+    assert r.status_code == 403
+    api.hooks.authorization_provider = lambda owner, source_id, d: research.StudyAuthorization(
+        "s", frozenset({api.digest}), operations=frozenset({"inference"}))  # no schema_inspection
+    assert api.client.get(f"{V1}/sources/{sid}/schema", headers=api.headers).status_code == 403
+    assert api.extractor.calls == [] and api.runtime.calls == []
+
+
 def test_schema_detection_returns_only_the_aggregate_report(api):
     sid = _source_id(api)
+    api.hooks.authorization_provider = lambda owner, source_id, d: research.StudyAuthorization(
+        "s", frozenset({api.digest}), operations=frozenset({"schema_inspection"}),
+        data_use_classes=((api.digest, "REPLAY_PREVIOUSLY_USED_DATA"),))
     r = api.client.get(f"{V1}/sources/{sid}/schema", headers=api.headers, params={"model_id": MODEL_ID})
     assert r.status_code == 200
     body = r.json()
     assert body["source_sha256"] == api.digest
+    assert body["data_use_class"] == "REPLAY_PREVIOUSLY_USED_DATA"
+    assert body["authorization"]["operations"] == ["schema_inspection"]
     assert body["compatibility"]["status"] == "OK"
     assert body["compatibility"]["report"]["counts"]["measurements"] > 0
     assert body["model_compatibility"]["status"] == "COMPATIBLE"
-    assert body["model_compatibility"]["execution"] == "study_authorization_required"
+    assert body["model_compatibility"]["execution"] == "study_authorization_required"  # no inference grant
     text = json.dumps(body)
     assert SUBJECT not in text and str(api.tmp_path) not in text and "LEFT BREAST" not in text
     assert api.runtime.calls == [] and api.extractor.calls == []
@@ -482,7 +501,10 @@ def test_authorized_real_source_job_returns_structured_results(api):
     assert r.status_code == 202
     job = api.client.get(f"{V1}/jobs/{r.json()['job_id']}", headers=api.headers).json()
     assert job["status"] == "COMPLETED" and job["outcome"] == "EVALUATED"
-    assert job["ranking_eligible"] is True and job["input_label"] == "REAL_H5_SOURCE"
+    # No data-use class declared by the authorization: never ranking eligible.
+    assert job["data_use_class"] == "UNDECLARED" and job["ranking_eligible"] is False
+    assert job["input_label"] == "REAL_H5_SOURCE" and job["operation"] == "inference"
+    assert job["progress"]["phase"] == "done" and job["progress"]["units_processed"] == 2
     assert len(job["results"]) == 2  # one per organ unit
     for result in job["results"]:
         assert REQUIRED_RESULT_FIELDS <= set(result)
@@ -491,7 +513,8 @@ def test_authorized_real_source_job_returns_structured_results(api):
         assert result["executed_release"] == {"manifest_digest": WORKER_DIGEST, "attribution": "WORKER_VERIFIED",
                                               "source": "worker_result"}
         assert result["input_source"] == {"kind": "research_source", "source_id": sid,
-                                          "source_sha256": api.digest, "synthetic": False}
+                                          "source_sha256": api.digest, "synthetic": False,
+                                          "data_use_class": "UNDECLARED"}
         assert result["feature_schema"]["feature_contract_id"] == CONTRACT
         assert result["extractor"]["extractor_id"] == "synthetic-extractor"
         assert result["extractor"]["status"] == "SELECTED" and result["extractor"]["contract_id"] == CONTRACT
@@ -673,3 +696,71 @@ def test_job_and_result_documents_match_the_declared_schemas(api):
     _conforms(_job(api, {"kind": "research_source", "source_id": _source_id(api)}, request_id="req-ok-00001").json())
     api.runtime.fail = "REJ_SHAPE"
     _conforms(_job(api, {"kind": "research_source", "source_id": _source_id(api)}, request_id="req-una-0001").json())
+
+
+def _job_units(api, units, request_id="units-request-0001"):
+    body = {"request_id": request_id, "model_id": MODEL_ID,
+            "source": {"kind": "research_source", "source_id": _source_id(api)}, "units": units}
+    return api.client.post(f"{V1}/jobs", json=body, headers=api.headers)
+
+
+def test_unit_selector_scores_only_the_selected_unit(api):
+    _authorize(api)
+    full = _job(api, {"kind": "research_source", "source_id": _source_id(api)}).json()
+    all_units = [u["analysis_unit_id"] for u in full["results"]]
+    assert len(all_units) == 2
+    api.runtime.calls.clear()
+    r = _job_units(api, [all_units[1]])
+    assert r.status_code == 202
+    job = api.client.get(f"{V1}/jobs/{r.json()['job_id']}", headers=api.headers).json()
+    assert job["status"] == "COMPLETED" and job["outcome"] == "EVALUATED"
+    assert [u["analysis_unit_id"] for u in job["results"]] == [all_units[1]]
+    assert job["progress"]["units_total"] == 1 and job["progress"]["units_processed"] == 1
+    assert job["context"]["unit_selection"] == [all_units[1]]
+    assert [c for c in api.runtime.calls if c[0] == "predict"] == [("predict", f"{all_units[1]}.h5", (3, N))]
+    # Same request_id + same selection replays; a different selection is a conflict.
+    assert _job_units(api, [all_units[1]]).status_code == 200
+    assert _job_units(api, [all_units[0]]).status_code == 409
+
+
+def test_unit_selector_unknown_unit_is_refused_and_nothing_is_scored(api):
+    _authorize(api)
+    r = _job_units(api, ["unit-does-not-exist"], request_id="units-request-0002")
+    job = api.client.get(f"{V1}/jobs/{r.json()['job_id']}", headers=api.headers).json()
+    assert job["status"] == "REFUSED" and job["refusal"]["code"] == "unit_selection_unknown"
+    assert job["results"] == [] and not [c for c in api.runtime.calls if c[0] == "predict"]
+
+
+def test_unit_selector_keeps_the_authorization_gate(api):
+    r = _job_units(api, ["any-unit-id"], request_id="units-request-0003")
+    job = api.client.get(f"{V1}/jobs/{r.json()['job_id']}", headers=api.headers).json()
+    assert job["status"] == "REFUSED" and job["refusal"]["code"] == "study_authorization_required"
+
+
+@pytest.mark.parametrize("units", [[], ["a"] * 2, ["x/y"], [1], "unit", [f"u{i}" for i in range(11)]])
+def test_unit_selector_rejects_invalid_values(api, units):
+    _authorize(api)
+    assert _job_units(api, units, request_id="units-request-0004").status_code == 400
+
+
+def test_unit_selector_is_not_allowed_for_engineering_checks(api):
+    body = {"request_id": "units-request-0005", "model_id": MODEL_ID,
+            "source": {"kind": "engineering_check", "fixture_id": "anything"}, "units": ["u1"]}
+    assert api.client.post(f"{V1}/jobs", json=body, headers=api.headers).status_code == 400
+
+
+def test_research_page_offers_preflight_unit_selection(api):
+    html = api.client.get("/demo/research").text
+    assert 'id="units-btn"' in html and 'id="units" multiple' in html
+    assert "operation:'preflight'" in html and "{units:units}" in html
+    # Units are only offered after an authorized preflight; none selected = default (all units).
+    assert html.index('id="units-row" hidden') < html.index('id="source-msg"')
+
+
+def test_research_page_requires_confirmation_for_full_container_run(api):
+    html = api.client.get("/demo/research").text
+    assert 'id="confirm-all"' in html and 'type="checkbox" id="confirm-all"> Score every unit' in html
+    js = html[html.index("function runSource()"):html.index("function listUnits()")]
+    # No units selected and no confirmation -> nothing is submitted.
+    assert js.index("!units.length&&!(all&&all.checked)") < js.index("submitJob(")
+    assert "checked" not in html[html.index('id="confirm-all"') - 40:html.index('id="confirm-all"')]

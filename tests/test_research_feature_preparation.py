@@ -37,7 +37,7 @@ class FakeExtractor:
     version = "0.0.1"
 
     def __init__(self, *, requirements=None, lineage=None, behaviour=None):
-        self._requirements = {"roles": ["TISSUE"], "requires_poni": True, "n_features": N}
+        self._requirements = {"roles": ["TISSUE_SAMPLE"], "requires_poni": True, "n_features": N}
         self._requirements.update(requirements or {})
         self._lineage = {"preprocessing": "synthetic", "feature_ordering_sha256": ORDERING}
         self._lineage.update(lineage or {})
@@ -160,7 +160,7 @@ def test_prepare_rows_per_organ_for_worker_score_median(inventory):
     assert len(ext.calls) == 6
     call = ext.calls[0]
     assert set(call) == {"measurement_id", "frame_format", "frame_bytes", "poni_text", "geometry_family", "role"}
-    assert call["frame_format"] == "bruker_gfrm" and call["role"] == "TISSUE"
+    assert call["frame_format"] == "bruker_gfrm" and call["role"] == "TISSUE_SAMPLE"
     assert call["geometry_family"] == "family-a"
     assert call["measurement_id"] == "sha256:" + hashlib.sha256(call["frame_bytes"]).hexdigest()
     prov = prep.provenance

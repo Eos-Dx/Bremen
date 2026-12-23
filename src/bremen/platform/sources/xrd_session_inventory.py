@@ -60,10 +60,11 @@ FRAME_FORMAT_BRUKER_GFRM = "bruker_gfrm"
 FRAME_FORMAT_UNKNOWN = "unknown"
 _GFRM_MAGIC = b"FORMAT :"
 
-#: Bremen's normalized measurement-role vocabulary.  Only the exact container
-#: pair (``SAMPLE``, ``Sample Main``) is the tissue measurement; everything
-#: else keeps its container category.  The raw category/name are always kept.
-ROLE_TISSUE = "TISSUE"
+#: Bremen's normalized measurement-role vocabulary (aligned with the
+#: scientific feature library's role names).  Only the exact container pair
+#: (``SAMPLE``, ``Sample Main``) is the tissue measurement; everything else
+#: keeps its container category.  The raw category/name are always kept.
+ROLE_TISSUE = "TISSUE_SAMPLE"
 _CATEGORY_ROLES = {
     "SAMPLE": "SAMPLE_OTHER",
     "ANALYTICAL": "ANALYTICAL",

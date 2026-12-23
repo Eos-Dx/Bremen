@@ -170,12 +170,14 @@ function selectResearch(modelId){
 function loadSources(){
   var sel=clear('source');var box=clear('source-msg');
   document.getElementById('run-btn').disabled=true;document.getElementById('schema-btn').disabled=true;
+  document.getElementById('units-btn').disabled=true;clear('units');document.getElementById('units-row').hidden=true;
   getJson(V1+'/sources').then(function(x){
     if(x.s!==200){blocker(box,x.d.error||String(x.s),'Research sources unavailable.');return}
     var srcs=x.d.sources||[];
     if(!srcs.length){blocker(box,x.d.blocker||'no_sources','No authorized real H5 source is available. Synthetic data is not substituted.');return}
     srcs.forEach(function(s){var o=el('option','',s.label+' · '+s.size_bytes+' bytes');o.value=s.source_id;sel.appendChild(o)});
     document.getElementById('run-btn').disabled=false;document.getElementById('schema-btn').disabled=false;
+    document.getElementById('units-btn').disabled=false;
   });
 }
 function detectSchema(){
@@ -191,15 +193,41 @@ function detectSchema(){
     kv(list,'Reasons',(c.reasons||[]).join(', '));kv(list,'Model compatibility',(mc.status||'—')+' '+(mc.reasons||[]).join(', '));
   });
 }
-function submitJob(source){
+function submitJob(source,extra){
   if(!state.model)return;clear('result');setMsg('run-msg','Submitting…');
+  var body={request_id:newRequestId(),model_id:state.model,source:source};
+  Object.keys(extra||{}).forEach(function(k){body[k]=extra[k]});
   getJson(V1+'/jobs',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({request_id:newRequestId(),model_id:state.model,source:source})}).then(function(x){
+    body:JSON.stringify(body)}).then(function(x){
       if(x.s!==202&&x.s!==200){var box=clear('result');blocker(box,x.d.error||String(x.s),'Job refused.');setMsg('run-msg','');return}
       poll(x.d.job_id);
   });
 }
-function runSource(){var sid=document.getElementById('source').value;if(sid)submitJob({kind:'research_source',source_id:sid})}
+function selectedUnits(){
+  var sel=document.getElementById('units');
+  return Array.prototype.filter.call(sel.options,function(o){return o.selected}).map(function(o){return o.value});
+}
+function runSource(){
+  var sid=document.getElementById('source').value;if(!sid)return;
+  var units=selectedUnits();
+  if(units.length>MAX_UNITS){setMsg('run-msg','Select at most '+MAX_UNITS+' units.');return}
+  var all=document.getElementById('confirm-all');
+  if(!units.length&&!(all&&all.checked)){
+    setMsg('run-msg','No units selected: tick "Score every unit in the container" to confirm a full-container run, or select units.');return}
+  submitJob({kind:'research_source',source_id:sid},units.length?{units:units}:null);
+}
+function listUnits(){
+  var sid=document.getElementById('source').value;if(sid)submitJob({kind:'research_source',source_id:sid},{operation:'preflight'});
+}
+function fillUnits(d){
+  var sel=clear('units');
+  (d.results||[]).forEach(function(r){
+    var o=el('option','',r.analysis_unit_id+' · '+r.status);o.value=r.analysis_unit_id;
+    if(r.status!=='PREFLIGHT_READY')o.disabled=true;sel.appendChild(o);
+  });
+  document.getElementById('units-row').hidden=!(d.results||[]).length;
+}
+var MAX_UNITS=10;
 function runCheck(){var f=document.getElementById('fixture').value;if(f)submitJob({kind:'engineering_check',fixture_id:f})}
 var LABEL={QUEUED:'Queued',RUNNING:'Running in the Model Runner (first run installs the verified release; this can take a few minutes)…'};
 function poll(jobId){
@@ -209,10 +237,14 @@ function poll(jobId){
   });
 }
 function renderJob(d){
+  if(d.operation==='preflight'&&d.status==='COMPLETED'){fillUnits(d)}
   var box=clear('result');setMsg('run-msg','');
   var head=el('dl','kv');box.appendChild(head);
   kv(head,'Job',d.job_id);kv(head,'Input',d.input_label+(d.input_label==='ENGINEERING_CHECK_ONLY'?' — synthetic fixture, excluded from ranking':''));
   kv(head,'Status',d.status+(d.outcome?' · '+d.outcome:''));kv(head,'Ranking eligible',d.ranking_eligible?'yes':'no');
+  if(d.data_use_class)kv(head,'Data use',d.data_use_class);
+  if(d.operation)kv(head,'Operation',d.operation);
+  if((d.context||{}).unit_selection)kv(head,'Selected units',d.context.unit_selection.length);
   if(d.status==='REFUSED'){blocker(box,(d.refusal||{}).code||'refused',(d.refusal||{}).reason||'');return}
   if(d.status==='FAILED'){blocker(box,d.error||'failed','The job failed before producing results.');return}
   if(!(d.results||[]).length){blocker(box,d.outcome||'UNAVAILABLE','No result is available. '+(((d.context||{}).preparation||{}).reasons||[]).join(', '));return}
@@ -235,7 +267,7 @@ function renderJob(d){
     box.appendChild(el('p',ok?'match':'mismatch',(ok?'Matches':'Differs from')+' golden reference '+ref.case_id+' (engineering check)'));
   }
 }
-window.researchRunSource=runSource;window.researchRunCheck=runCheck;window.researchDetectSchema=detectSchema;
+window.researchRunSource=runSource;window.researchListUnits=listUnits;window.researchRunCheck=runCheck;window.researchDetectSchema=detectSchema;
 """
 
 _RESEARCH_GROUP = """
@@ -262,8 +294,14 @@ _RESEARCH_GROUP = """
       <label for="source">Authorized source</label>
       <select id="source"></select>
       <button class="btn-primary" id="schema-btn" onclick="researchDetectSchema()" disabled>Detect schema</button>
+      <button class="btn-primary" id="units-btn" onclick="researchListUnits()" disabled>Preflight: list units</button>
       <button class="btn-primary" id="run-btn" onclick="researchRunSource()" disabled>Run research job</button>
     </div>
+    <div id="units-row" hidden>
+      <label for="units">Units to score (optional, up to 10; none selected = all units)</label>
+      <select id="units" multiple size="6"></select>
+    </div>
+    <label class="confirm-all"><input type="checkbox" id="confirm-all"> Score every unit in the container (required when no units are selected)</label>
     <div id="source-msg"></div>
     <p class="start-subtitle" id="schema-msg"></p>
     <dl class="kv" id="schema-kv"></dl>
