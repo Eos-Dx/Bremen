@@ -18,7 +18,11 @@ research release appears without a Bremen code change or restart.
 
 Execution scope: synthetic fixtures shipped inside the verified release only.
 Real-data research execution requires a study authorization, which this
-module does not provide; any other input is refused.
+module does not provide; any other input is refused.  The H5-container path
+(:func:`prepare_container_features` / :func:`run_prepared_units`: measurement
+inventory -> model-contract feature extractor -> Worker input) is implemented
+behind that gate and refuses without a container-scoped
+:class:`StudyAuthorization`; the HTTP API never supplies one.
 """
 
 from __future__ import annotations
@@ -463,3 +467,135 @@ def start_fixture_run(
     else:
         _execute(catalog, run, runtime)
     return run
+
+
+# ---------------------------------------------------------------------------
+# Real-data research runs from an H5 measurement container (gated)
+# ---------------------------------------------------------------------------
+#
+# Ready but closed: every entry point below refuses with
+# ``study_authorization_required`` unless it is handed a StudyAuthorization
+# that covers the exact container digest and local execution.  No component
+# of Bremen issues such an authorization (the HTTP API never passes one), so
+# the gate stays closed until a study authorization mechanism is approved.
+
+
+@dataclass(frozen=True)
+class StudyAuthorization:
+    """Explicit, container-scoped research study authorization."""
+
+    study_id: str
+    approved_container_sha256: frozenset[str]
+    execution_location: str = "local"
+    data_scope: str = "read_only"
+
+    def covers(self, container_sha256: str | None) -> bool:
+        return (
+            bool(self.study_id)
+            and self.execution_location == "local"
+            and self.data_scope == "read_only"
+            and container_sha256 is not None
+            and container_sha256 in self.approved_container_sha256
+        )
+
+
+def _require_authorization(authorization: Any, container_sha256: str | None) -> None:
+    if not isinstance(authorization, StudyAuthorization) or not authorization.covers(container_sha256):
+        raise ResearchCatalogError("study_authorization_required", 403)
+
+
+def _release_feature_vector(installed) -> dict[str, Any]:
+    import json
+
+    try:
+        path = os.path.join(installed.release_dir, "configs", "runtime.json")
+        with open(path, "r", encoding="utf-8") as stream:
+            block = json.load(stream).get("feature_vector")
+    except (OSError, ValueError, AttributeError):
+        block = None
+    if not isinstance(block, Mapping) or not block.get("feature_set"):
+        raise ResearchCatalogError("release_feature_contract_missing", 400)
+    return dict(block)
+
+
+def prepare_container_features(
+    catalog: ResearchCatalog, model_id: str, container_path: str, *,
+    authorization: Any = None, extractor_records=None,
+):
+    """Authorized only: inventory a container and prepare the model's features.
+
+    Returns ``(preparation, feature_vector, installed_release)``.
+    """
+    if not isinstance(authorization, StudyAuthorization):
+        raise ResearchCatalogError("study_authorization_required", 403)
+    from bremen.platform.research.feature_preparation import prepare_research_features
+    from bremen.platform.sources.xrd_session_inventory import (
+        build_measurement_inventory,
+        sha256_file,
+    )
+
+    try:
+        digest = sha256_file(container_path)
+    except OSError:
+        raise ResearchCatalogError("container_unreadable", 400) from None
+    _require_authorization(authorization, digest)
+    entry = catalog.entry(model_id)
+    installed = catalog.release_cache().install(entry)
+    feature_vector = _release_feature_vector(installed)
+    inventory = build_measurement_inventory(container_path)
+    if inventory.source_sha256 != digest:
+        raise ResearchCatalogError("container_changed_during_preparation", 409)
+    preparation = prepare_research_features(
+        inventory, feature_vector, extractor_records=extractor_records,
+    )
+    return preparation, feature_vector, installed
+
+
+def run_prepared_units(
+    catalog: ResearchCatalog, model_id: str, preparation, feature_vector: Mapping[str, Any],
+    installed, *, authorization: Any = None, runtime=None,
+) -> dict[str, Any]:
+    """Authorized only: execute every evaluable unit through the Model Runner.
+
+    Not-evaluable units are reported as ``NOT_EVALUABLE`` with their reasons;
+    they never produce a result value.
+    """
+    import tempfile
+
+    from bremen.contracts.model_runtime import ModelInput
+    from bremen.platform.research.feature_preparation import (
+        STATUS_OK,
+        write_worker_input,
+    )
+    from bremen.platform.runtime.executor import execute_model
+
+    _require_authorization(authorization, preparation.provenance.get("input_source_sha256"))
+    entry = catalog.entry(model_id)
+    descriptor = _descriptor(entry, catalog.release_cache(), runtime)
+    units: list[dict[str, Any]] = []
+    with tempfile.TemporaryDirectory(prefix="bremen-research-units-") as tmp:
+        for unit in preparation.units:
+            record: dict[str, Any] = {
+                "analysis_unit_id": unit.analysis_unit_id,
+                "measurement_ids": list(unit.row_measurement_ids or unit.measurement_ids),
+            }
+            if unit.status != STATUS_OK:
+                record.update(status="NOT_EVALUABLE", reasons=list(unit.reasons))
+                units.append(record)
+                continue
+            path = os.path.join(tmp, f"{unit.analysis_unit_id}.h5")
+            record["worker_input_sha256"] = write_worker_input(unit, path, feature_vector=feature_vector)
+            result = execute_model(
+                descriptor,
+                ModelInput(workflow_id=installed.manifest["model"]["workflow_id"], container_path=path),
+            )
+            record.update(status=result.status, payload=result.payload, error=result.error)
+            units.append(record)
+    return {
+        "model_id": model_id,
+        "research_only": True,
+        "clinical_use": CLINICAL_USE,
+        "input_kind": "authorized_h5_container",
+        "provenance": dict(preparation.provenance),
+        "units": units,
+    }

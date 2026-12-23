@@ -129,6 +129,42 @@ def detect_layout(h5_file: h5py.File) -> H5LayoutAdapter:
 
 
 # ---------------------------------------------------------------------------
+# Research measurement-inventory adapters
+# ---------------------------------------------------------------------------
+#
+# Research inventory adapters (e.g. ``xrd_session_v03``) share the adapter
+# family above but are kept in their own ordered list so that the MRI
+# ``detect_layout`` order — and therefore MRI behaviour — is unchanged.  They
+# produce a research-neutral measurement inventory, not a bilateral
+# prediction context.
+
+_INVENTORY_ADAPTERS: list[H5LayoutAdapter] = []
+
+
+def register_inventory_adapter(adapter: H5LayoutAdapter) -> None:
+    """Register a research measurement-inventory adapter (has ``inventory()``)."""
+    if not callable(getattr(adapter, "inventory", None)):
+        raise TypeError("inventory adapter must implement inventory()")
+    if any(a.name == adapter.name and a.version == adapter.version for a in _INVENTORY_ADAPTERS):
+        return
+    _INVENTORY_ADAPTERS.append(adapter)
+
+
+def inventory_adapters() -> tuple[H5LayoutAdapter, ...]:
+    import bremen.platform.sources.xrd_session_inventory  # noqa: F401 - registers built-ins
+
+    return tuple(_INVENTORY_ADAPTERS)
+
+
+def detect_inventory_adapter(h5_file: h5py.File) -> H5LayoutAdapter | None:
+    """First research inventory adapter claiming ``h5_file``, else ``None``."""
+    for adapter in inventory_adapters():
+        if adapter.detect(h5_file):
+            return adapter
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Helper: validate scan refs
 # ---------------------------------------------------------------------------
 
