@@ -1,0 +1,465 @@
+{
+  "components": {
+    "schemas": {
+      "Error": {
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "research_only": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "error",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "HostedCompatibility": {
+        "properties": {
+          "authorization": {
+            "description": "Hosted policy admission (basis existing_hosted_user_access_and_data_processing_policy); read_only.",
+            "type": "object"
+          },
+          "data_use_class": {
+            "const": "UNDECLARED"
+          },
+          "model_compatibility": {
+            "properties": {
+              "execution": {
+                "const": "AUTHORIZED"
+              },
+              "status": {
+                "enum": [
+                  "COMPATIBLE",
+                  "NOT_COMPATIBLE"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "research_only": {
+            "const": true
+          }
+        },
+        "required": [
+          "schema",
+          "source",
+          "source_sha256",
+          "authorization",
+          "data_use_class",
+          "compatibility",
+          "model_compatibility",
+          "research_only",
+          "clinical_use"
+        ],
+        "type": "object"
+      },
+      "HostedJobRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "model_id": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "operation": {
+            "default": "inference",
+            "enum": [
+              "inference",
+              "preflight"
+            ]
+          },
+          "request_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$",
+            "type": "string"
+          },
+          "source": {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "hosted_h5_source"
+              },
+              "source_id": {
+                "maxLength": 128,
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "source_id"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "request_id",
+          "model_id",
+          "source"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "Additive paths for running research models on the existing hosted H5 catalog (GET /demo/api/h5/containers) under the existing hosted user access and data-processing policy. Research only; not for clinical use. Results use the Research API v1 Job document; data_use_class is UNDECLARED and ranking_eligible is always false.",
+    "title": "Bremen Research API v1 \u2014 hosted H5 sources (additive)",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/demo/api/research/hosted/v1/jobs": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostedJobRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "research-api-v1.openapi.json#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "Existing job (same request_id and payload)."
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "research-api-v1.openapi.json#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "Job accepted; poll GET .../hosted/v1/jobs/{job_id}."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "invalid_request / invalid_source / invalid_operation / invalid_request_id."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not a research user (research_access_denied)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unknown model."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "idempotency_conflict."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "request_too_large."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Body must be application/json."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Authentication not configured (research_requires_authentication)."
+          }
+        },
+        "summary": "Run a research model on one existing hosted H5 container (research only, not clinical)"
+      }
+    },
+    "/demo/api/research/hosted/v1/jobs/{job_id}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "research-api-v1.openapi.json#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "Job document."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not a research user (research_access_denied)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "research_job_not_found."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Authentication not configured (research_requires_authentication)."
+          }
+        },
+        "summary": "Hosted research job (same document as Research API v1 jobs)"
+      }
+    },
+    "/demo/api/research/hosted/v1/openapi.json": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OpenAPI 3.1 document."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not a research user (research_access_denied)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Authentication not configured (research_requires_authentication)."
+          }
+        },
+        "summary": "This OpenAPI document"
+      }
+    },
+    "/demo/api/research/hosted/v1/sources/{source_id}/compatibility": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Opaque source_id returned by GET /demo/api/h5/containers (existing hosted catalog).",
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostedCompatibility"
+                }
+              }
+            },
+            "description": "Aggregate compatibility report (no patient-level fields)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "invalid_source / invalid_model_id."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not a research user (research_access_denied)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "hosted_source_unavailable (refresh the catalog), hosted_h5_storage_not_configured, unknown model."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "hosted_source_too_large."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "hosted_source_read_failed."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Authentication not configured (research_requires_authentication)."
+          }
+        },
+        "summary": "Compatibility of one existing hosted H5 container with a research model's feature contract"
+      }
+    }
+  },
+  "security": [
+    {
+      "bearer": []
+    }
+  ]
+}

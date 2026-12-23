@@ -104,6 +104,9 @@ def create_app(version: str | None = None) -> FastAPI:
     from bremen.api.http.routers import research_v1
 
     research_v1.register(app, version)
+    from bremen.api.http.routers import research_hosted
+
+    research_hosted.register(app, version)
     from bremen.api.http.routers import ui
 
     ui.register(app, version)
