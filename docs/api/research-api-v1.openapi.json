@@ -1,0 +1,1088 @@
+{
+  "components": {
+    "schemas": {
+      "Error": {
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "research_only": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "error",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "FrozenThreshold": {
+        "description": "Read from the verified release; never hard-coded or tuned.",
+        "properties": {
+          "access": {
+            "const": "READ_ONLY_IDENTITY"
+          },
+          "source": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "AVAILABLE",
+              "UNAVAILABLE"
+            ]
+          },
+          "value": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "InputRequirements": {
+        "properties": {
+          "feature_contract_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "feature_ordering_sha256": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "n_features": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "primary_input": {
+            "const": "real_h5_container"
+          },
+          "real_data_execution": {
+            "const": "requires_study_authorization"
+          },
+          "required_extractor": {
+            "$ref": "#/components/schemas/RequiredExtractor"
+          },
+          "status": {
+            "enum": [
+              "AVAILABLE",
+              "UNAVAILABLE"
+            ]
+          },
+          "study_authorization": {
+            "const": "NOT_ISSUED"
+          },
+          "supported_container_formats": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "supported_schema_versions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "worker_aggregation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "Job": {
+        "properties": {
+          "clinical_use": {
+            "const": "NOT_AUTHORIZED"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "input": {
+            "type": "object"
+          },
+          "input_label": {
+            "enum": [
+              "REAL_H5_SOURCE",
+              "ENGINEERING_CHECK_ONLY"
+            ]
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "outcome": {
+            "description": "EVALUATED | PARTIAL | NOT_EVALUABLE | UNAVAILABLE (COMPLETED jobs).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payload_sha256": {
+            "type": "string"
+          },
+          "provenance": {
+            "type": "object"
+          },
+          "ranking_eligible": {
+            "type": "boolean"
+          },
+          "refusal": {
+            "description": "e.g. {code: study_authorization_required}",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "research_only": {
+            "const": true
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/Result"
+            },
+            "type": "array"
+          },
+          "schema": {
+            "const": "bremen.research-result.v1"
+          },
+          "status": {
+            "enum": [
+              "QUEUED",
+              "RUNNING",
+              "COMPLETED",
+              "REFUSED",
+              "FAILED"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "JobRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "model_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "description": "Client idempotency key: same request_id + same payload returns the same job (200); a different payload is 409 idempotency_conflict.",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$",
+            "type": "string"
+          },
+          "source": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "research_source"
+                  },
+                  "source_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "source_id"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Synthetic release fixture; ENGINEERING_CHECK_ONLY, excluded from ranking.",
+                "properties": {
+                  "fixture_id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "engineering_check"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "fixture_id"
+                ],
+                "type": "object"
+              }
+            ]
+          }
+        },
+        "required": [
+          "request_id",
+          "model_id",
+          "source"
+        ],
+        "type": "object"
+      },
+      "Model": {
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "engineering_checks": {
+            "description": "Synthetic release fixtures: ENGINEERING_CHECK_ONLY, ranking_eligible=false.",
+            "type": "object"
+          },
+          "frozen_threshold": {
+            "$ref": "#/components/schemas/FrozenThreshold"
+          },
+          "input_requirements": {
+            "$ref": "#/components/schemas/InputRequirements"
+          },
+          "model_id": {
+            "type": "string"
+          },
+          "model_version": {
+            "type": "string"
+          },
+          "preprocessing": {
+            "type": "object"
+          },
+          "qualification": {
+            "$ref": "#/components/schemas/Qualification"
+          },
+          "release_digest": {
+            "description": "Catalog-declared release manifest SHA-256.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "release_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "model_id",
+          "model_version",
+          "release_digest"
+        ],
+        "type": "object"
+      },
+      "ModelList": {
+        "properties": {
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/Model"
+            },
+            "type": "array"
+          },
+          "schema": {
+            "const": "bremen.research-api.v1"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Qualification": {
+        "properties": {
+          "clinical_use": {
+            "const": "NOT_AUTHORIZED"
+          },
+          "clinical_validation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "research_only": {
+            "const": true
+          },
+          "scientific_status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scientifically_certified": {
+            "const": false
+          },
+          "status_label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "RequiredExtractor": {
+        "properties": {
+          "contract_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "installed": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "pin": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "status": {
+            "description": "INSTALLED | FEATURE_EXTRACTOR_UNAVAILABLE | FEATURE_EXTRACTOR_AMBIGUOUS | FEATURE_EXTRACTOR_INVALID | UNAVAILABLE",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Result": {
+        "description": "UNAVAILABLE / NOT_EVALUABLE results carry reasons and null score/class; they are never negative results.",
+        "properties": {
+          "analysis_unit_id": {
+            "type": "string"
+          },
+          "executed_release": {
+            "properties": {
+              "attribution": {
+                "enum": [
+                  "WORKER_VERIFIED",
+                  "NO_WORKER_EXECUTION"
+                ]
+              },
+              "manifest_digest": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "extractor": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "feature_schema": {
+            "type": "object"
+          },
+          "frozen_threshold": {
+            "$ref": "#/components/schemas/FrozenThreshold"
+          },
+          "input_source": {
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "source_id": {
+                "type": "string"
+              },
+              "source_sha256": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "lineage_sha256": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "properties": {
+              "model_id": {
+                "type": "string"
+              },
+              "model_version": {
+                "type": "string"
+              },
+              "release_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "predicted_class": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "preprocessing": {
+            "type": "object"
+          },
+          "provenance": {
+            "type": "object"
+          },
+          "qc": {
+            "type": "object"
+          },
+          "qualification": {
+            "$ref": "#/components/schemas/Qualification"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "registered_class_label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "research_score": {
+            "description": "Research-only score; not a clinical probability.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "status": {
+            "enum": [
+              "EVALUATED",
+              "NOT_EVALUABLE",
+              "UNAVAILABLE"
+            ]
+          },
+          "threshold_applied": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "SchemaDetection": {
+        "properties": {
+          "compatibility": {
+            "description": "Aggregate inventory report only (counts, roles, PONI coverage, QC); no patient-level fields.",
+            "type": "object"
+          },
+          "model_compatibility": {
+            "type": "object"
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "source_sha256": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "Source": {
+        "properties": {
+          "kind": {
+            "const": "local_h5_container"
+          },
+          "label": {
+            "type": "string"
+          },
+          "modified_at": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer"
+          },
+          "source_id": {
+            "description": "Opaque server-generated reference.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "SourceList": {
+        "properties": {
+          "blocker": {
+            "description": "The actual blocker, e.g. research_sources_refused_on_hosted_deployment; never a synthetic substitute.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "execution_location": {
+            "enum": [
+              "local",
+              "hosted"
+            ]
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/Source"
+            },
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "AVAILABLE",
+              "NO_SOURCES",
+              "UNAVAILABLE"
+            ]
+          },
+          "synthetic_substitution": {
+            "const": false
+          },
+          "upload": {
+            "type": "object"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "Research-only API for authorized research users. Not clinical decision support. Real-data execution requires a study authorization (none is issued).",
+    "title": "Bremen Research API",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/demo/api/research/v1/jobs": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "Idempotent replay."
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "Created."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not a research user (research_access_denied), or input that needs a study authorization (study_authorization_required)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unknown model or source."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "idempotency_conflict"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Authentication not configured (research_requires_authentication)."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Submit an asynchronous research job"
+      }
+    },
+    "/demo/api/research/v1/jobs/{job_id}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "Job."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not a research user (research_access_denied), or input that needs a study authorization (study_authorization_required)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "research_job_not_found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Authentication not configured (research_requires_authentication)."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Job status and structured result"
+      }
+    },
+    "/demo/api/research/v1/models": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelList"
+                }
+              }
+            },
+            "description": "Research models."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not a research user (research_access_denied), or input that needs a study authorization (study_authorization_required)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Authentication not configured (research_requires_authentication)."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List research models with input requirements"
+      }
+    },
+    "/demo/api/research/v1/models/{model_id}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Model"
+                }
+              }
+            },
+            "description": "Model."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not a research user (research_access_denied), or input that needs a study authorization (study_authorization_required)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "research_model_not_found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Authentication not configured (research_requires_authentication)."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "One research model"
+      }
+    },
+    "/demo/api/research/v1/sources": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceList"
+                }
+              }
+            },
+            "description": "Sources."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not a research user (research_access_denied), or input that needs a study authorization (study_authorization_required)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Authentication not configured (research_requires_authentication)."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List authorized research sources (or the actual blocker)"
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/x-hdf5": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "source": {
+                      "$ref": "#/components/schemas/Source"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Stored."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not a research user (research_access_denied), or input that needs a study authorization (study_authorization_required)."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unsupported content type."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Authentication not configured (research_requires_authentication)."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Upload an H5 container (prepared capability; refused by policy on hosted deployments)"
+      }
+    },
+    "/demo/api/research/v1/sources/{source_id}/schema": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchemaDetection"
+                }
+              }
+            },
+            "description": "Report."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not a research user (research_access_denied), or input that needs a study authorization (study_authorization_required)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "research_source_not_found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Authentication not configured (research_requires_authentication)."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Detect the container schema (aggregate compatibility report)"
+      }
+    }
+  }
+}
