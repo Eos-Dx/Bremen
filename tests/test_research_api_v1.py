@@ -747,3 +747,11 @@ def test_unit_selector_is_not_allowed_for_engineering_checks(api):
     body = {"request_id": "units-request-0005", "model_id": MODEL_ID,
             "source": {"kind": "engineering_check", "fixture_id": "anything"}, "units": ["u1"]}
     assert api.client.post(f"{V1}/jobs", json=body, headers=api.headers).status_code == 400
+
+
+def test_research_page_offers_preflight_unit_selection(api):
+    html = api.client.get("/demo/research").text
+    assert 'id="units-btn"' in html and 'id="units" multiple' in html
+    assert "operation:'preflight'" in html and "{units:units}" in html
+    # Units are only offered after an authorized preflight; none selected = default (all units).
+    assert html.index('id="units-row" hidden') < html.index('id="source-msg"')
