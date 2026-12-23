@@ -864,6 +864,17 @@
                 "type": "object"
               }
             ]
+          },
+          "units": {
+            "description": "Optional authorized unit selector (research sources only): score only these analysis-unit ids. Absent = all prepared units. Unknown ids end the job REFUSED: unit_selection_unknown. Part of the idempotency payload.",
+            "items": {
+              "pattern": "^[A-Za-z0-9._:-]{1,80}$",
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
           }
         },
         "required": [

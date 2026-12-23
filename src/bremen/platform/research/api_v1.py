@@ -37,6 +37,7 @@ Invariants:
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import math
 import os
@@ -663,10 +664,31 @@ def _check_source(source: Any, *, research_only: bool = False) -> dict[str, Any]
     return {"kind": kind, key: value}
 
 
+MAX_SELECTED_UNITS = 10
+_UNIT_ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-")
+
+
+def _check_units(value: Any, source: Mapping[str, Any]) -> list[str] | None:
+    """Optional authorized unit selector: analysis-unit ids reported by this API.
+
+    Absent = every prepared unit (default behaviour). It narrows scoring only:
+    the authorization, source resolution and preparation are unchanged.
+    """
+    if value is None:
+        return None
+    if source["kind"] != SOURCE_RESEARCH:
+        raise ResearchCatalogError("invalid_units", 400)
+    if (not isinstance(value, list) or not 1 <= len(value) <= MAX_SELECTED_UNITS
+            or any(not isinstance(u, str) or not 1 <= len(u) <= 80 or set(u) - _UNIT_ID_CHARS for u in value)
+            or len(set(value)) != len(value)):
+        raise ResearchCatalogError("invalid_units", 400)
+    return sorted(value)
+
+
 def _validate_body(body: Any) -> tuple[str, str, dict[str, Any], str]:
     if not isinstance(body, Mapping):
         raise ResearchCatalogError("invalid_request", 400)
-    if set(body) - {"request_id", "model_id", "source", "operation"}:
+    if set(body) - {"request_id", "model_id", "source", "operation", "units"}:
         # Paths, URIs, patient identifiers or raw data are real-data input
         # that only a study authorization could admit.
         raise ResearchCatalogError(STUDY_AUTHORIZATION_REQUIRED, 403)
@@ -743,9 +765,12 @@ def submit_job(catalog: ResearchCatalog, owner: str, body: Any) -> tuple[Researc
     the existing job; a different payload raises ``idempotency_conflict``.
     """
     request_id, model_id, source, operation = _validate_body(body)
+    units = _check_units(body.get("units"), source)
     payload = {"model_id": model_id, "source": source}
     if operation != OP_INFERENCE:
         payload["operation"] = operation
+    if units is not None:
+        payload["units"] = units
     payload_sha256 = canonical_sha256(payload)
     existing = _existing(owner, request_id, payload_sha256)
     if existing is not None:
@@ -754,6 +779,8 @@ def submit_job(catalog: ResearchCatalog, owner: str, body: Any) -> tuple[Researc
     h = hooks()
     _resolve_source(h, source)
     job = _new_job(entry, owner, request_id, payload_sha256, model_id, source, operation)
+    if units is not None:
+        job.context["unit_selection"] = list(units)
     stored = _store_job(job, (owner, request_id))
     if stored is not job:
         return stored, False
@@ -919,7 +946,10 @@ def _run_job(catalog: ResearchCatalog, job: ResearchJob) -> None:
     try:
         entry = catalog.entry(job.model_id)
         contract = release_contract(catalog, entry)
+        selection = job.context.get("unit_selection")
         job.context = _context(entry, contract)
+        if selection is not None:
+            job.context["unit_selection"] = selection
         if job.source["kind"] == SOURCE_ENGINEERING:
             _run_engineering_check(catalog, job, contract)
         else:
@@ -1136,6 +1166,13 @@ def _run_research_source(catalog: ResearchCatalog, job: ResearchJob, contract: R
     job.provenance = provenance
     extractor = extractor_view(provenance.get("extractor"))
     job.context["preparation"] = {"status": prep.status, "reasons": list(prep.reasons)}
+    selection = job.context.get("unit_selection")
+    if selection is not None:
+        known = {u.analysis_unit_id for u in prep.units}
+        if set(selection) - known:
+            _refuse(job, "unit_selection_unknown")
+            return
+        prep = dataclasses.replace(prep, units=tuple(u for u in prep.units if u.analysis_unit_id in set(selection)))
     job.progress["units_total"] = len(prep.units)
     if prep.status != STATUS_OK and not prep.units:
         job.outcome = UNAVAILABLE

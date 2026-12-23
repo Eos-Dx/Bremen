@@ -366,6 +366,11 @@ def openapi_document() -> dict[str, Any]:
                            "description": "Client idempotency key: same request_id + same payload returns the "
                                           "same job (200); a different payload is 409 idempotency_conflict."},
             "model_id": {"type": "string"},
+            "units": {"type": "array", "minItems": 1, "maxItems": 10, "uniqueItems": True,
+                      "items": {"type": "string", "pattern": "^[A-Za-z0-9._:-]{1,80}$"},
+                      "description": "Optional authorized unit selector (research sources only): score only these "
+                                     "analysis-unit ids. Absent = all prepared units. Unknown ids end the job "
+                                     "REFUSED: unit_selection_unknown. Part of the idempotency payload."},
             "operation": {"enum": list(JOB_OPERATIONS), "default": "inference",
                           "description": "preflight: extraction + Worker-input staging only (no release "
                                          "install, no Worker call)."},

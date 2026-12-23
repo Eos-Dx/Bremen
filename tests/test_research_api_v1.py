@@ -696,3 +696,54 @@ def test_job_and_result_documents_match_the_declared_schemas(api):
     _conforms(_job(api, {"kind": "research_source", "source_id": _source_id(api)}, request_id="req-ok-00001").json())
     api.runtime.fail = "REJ_SHAPE"
     _conforms(_job(api, {"kind": "research_source", "source_id": _source_id(api)}, request_id="req-una-0001").json())
+
+
+def _job_units(api, units, request_id="units-request-0001"):
+    body = {"request_id": request_id, "model_id": MODEL_ID,
+            "source": {"kind": "research_source", "source_id": _source_id(api)}, "units": units}
+    return api.client.post(f"{V1}/jobs", json=body, headers=api.headers)
+
+
+def test_unit_selector_scores_only_the_selected_unit(api):
+    _authorize(api)
+    full = _job(api, {"kind": "research_source", "source_id": _source_id(api)}).json()
+    all_units = [u["analysis_unit_id"] for u in full["results"]]
+    assert len(all_units) == 2
+    api.runtime.calls.clear()
+    r = _job_units(api, [all_units[1]])
+    assert r.status_code == 202
+    job = api.client.get(f"{V1}/jobs/{r.json()['job_id']}", headers=api.headers).json()
+    assert job["status"] == "COMPLETED" and job["outcome"] == "EVALUATED"
+    assert [u["analysis_unit_id"] for u in job["results"]] == [all_units[1]]
+    assert job["progress"]["units_total"] == 1 and job["progress"]["units_processed"] == 1
+    assert job["context"]["unit_selection"] == [all_units[1]]
+    assert [c for c in api.runtime.calls if c[0] == "predict"] == [("predict", f"{all_units[1]}.h5", (3, N))]
+    # Same request_id + same selection replays; a different selection is a conflict.
+    assert _job_units(api, [all_units[1]]).status_code == 200
+    assert _job_units(api, [all_units[0]]).status_code == 409
+
+
+def test_unit_selector_unknown_unit_is_refused_and_nothing_is_scored(api):
+    _authorize(api)
+    r = _job_units(api, ["unit-does-not-exist"], request_id="units-request-0002")
+    job = api.client.get(f"{V1}/jobs/{r.json()['job_id']}", headers=api.headers).json()
+    assert job["status"] == "REFUSED" and job["refusal"]["code"] == "unit_selection_unknown"
+    assert job["results"] == [] and not [c for c in api.runtime.calls if c[0] == "predict"]
+
+
+def test_unit_selector_keeps_the_authorization_gate(api):
+    r = _job_units(api, ["any-unit-id"], request_id="units-request-0003")
+    job = api.client.get(f"{V1}/jobs/{r.json()['job_id']}", headers=api.headers).json()
+    assert job["status"] == "REFUSED" and job["refusal"]["code"] == "study_authorization_required"
+
+
+@pytest.mark.parametrize("units", [[], ["a"] * 2, ["x/y"], [1], "unit", [f"u{i}" for i in range(11)]])
+def test_unit_selector_rejects_invalid_values(api, units):
+    _authorize(api)
+    assert _job_units(api, units, request_id="units-request-0004").status_code == 400
+
+
+def test_unit_selector_is_not_allowed_for_engineering_checks(api):
+    body = {"request_id": "units-request-0005", "model_id": MODEL_ID,
+            "source": {"kind": "engineering_check", "fixture_id": "anything"}, "units": ["u1"]}
+    assert api.client.post(f"{V1}/jobs", json=body, headers=api.headers).status_code == 400
