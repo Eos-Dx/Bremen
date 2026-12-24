@@ -6,7 +6,13 @@ projects it into the format Bremen's existing discovery reads, at
 ``XRD_RESEARCH_CATALOG_URI``:
 
 - release objects at their manifest ``s3_key`` (write-once; an existing
-  object must have identical sha256, otherwise the sync fails);
+  object must have identical sha256, otherwise the sync fails). New research
+  releases are built under ``<prefix>releases/<release_id>/`` (inside the
+  catalog scope); releases built earlier keep their bucket-root
+  ``releases/<release_id>/`` keys and are never written by this sync (read-only
+  verification, needed only until their manifest copy exists under the prefix);
+- a release whose verified manifest copy already exists unchanged is skipped
+  (the copy is written last), so unrelated releases are not re-synchronised;
 - the exact verified manifest bytes at ``<prefix>releases/<release_id>/manifest.json``
   (write-once);
 - one discovery pointer per active model at ``<prefix><model_id>/manifest.json``
@@ -178,7 +184,8 @@ def sync_research_catalog(ctx: RunContext, catalog: dict[str, Any], *, s3_client
             return {"status": "deferred", "bucket_prefix": f"s3://{bucket}/{prefix}",
                     "detail": "scoped catalog credentials are granted only to the catalog-sync workflow"}
         s3_client = scoped_s3_client(creds)
-    summary: dict[str, list[str]] = {"uploaded": [], "verified_existing": [], "pointers": [], "retired": []}
+    summary: dict[str, list[str]] = {"uploaded": [], "verified_existing": [], "releases_unchanged": [],
+                                     "pointers": [], "pointers_unchanged": [], "retired": []}
     active_ids = set()
     for model in catalog.get("models", []):
         ref = model["runtime_release"]
@@ -189,21 +196,50 @@ def sync_research_catalog(ctx: RunContext, catalog: dict[str, Any], *, s3_client
         manifest = json.loads(manifest_bytes)
         if manifest["model"]["workflow_id"] != RESEARCH_WORKFLOW_ID:
             raise StageBlocked("RESEARCH_WORKFLOW_REQUIRED", manifest["model"]["workflow_id"])
-        for entry in list(manifest["files"]) + list(manifest["golden_tests"]):
+        rid = ref["release_id"]
+        entries = list(manifest["files"]) + list(manifest["golden_tests"])
+        scoped, legacy = f"{prefix}releases/{rid}/", f"releases/{rid}/"
+        for entry in entries:
             path = release_dir / entry["relative_path"]
             if sha256_file(path) != entry["sha256"]:
                 raise StageFailed("RESEARCH_RELEASE_MISMATCH", entry["relative_path"])
             key = entry["s3_key"]
-            if key.startswith("/") or ".." in key.split("/") or not key.startswith(f"releases/{ref['release_id']}/"):
+            if key.startswith("/") or ".." in key.split("/") or not (key.startswith(scoped) or key.startswith(legacy)):
                 raise StageBlocked("RESEARCH_RELEASE_KEY_INVALID", "s3_key outside the release")
-            _put_once(s3_client, bucket, key, path.read_bytes(), summary)
-        manifest_key = f"{prefix}releases/{ref['release_id']}/manifest.json"
-        _put_once(s3_client, bucket, manifest_key, manifest_bytes, summary)
+        in_scope = all(e["s3_key"].startswith(scoped) for e in entries)
+        if not in_scope and any(e["s3_key"].startswith(scoped) for e in entries):
+            raise StageBlocked("RESEARCH_RELEASE_KEY_INVALID", "mixed release layouts")
+        manifest_key = f"{scoped}manifest.json"
+        # The verified manifest copy is written LAST, after every object: present and identical
+        # => this release is complete; nothing else is re-read or re-written.
+        existing_manifest = _existing_sha(s3_client, bucket, manifest_key)
+        if existing_manifest == ref["manifest_sha256"]:
+            summary["releases_unchanged"].append(rid)
+        elif existing_manifest is not None:
+            raise StageFailed("RESEARCH_CATALOG_CONFLICT", "release manifest differs")
+        elif not in_scope:
+            # Historical bucket-root layout (releases built before the scoped layout): never written
+            # by this sync; each object must already exist with its manifest digest (read-only).
+            for entry in entries:
+                if _existing_sha(s3_client, bucket, entry["s3_key"]) != entry["sha256"]:
+                    raise StageFailed("RESEARCH_LEGACY_RELEASE_UNVERIFIED", entry["relative_path"])
+                summary["verified_existing"].append(entry["s3_key"])
+            _put_once(s3_client, bucket, manifest_key, manifest_bytes, summary)
+        else:
+            for entry in entries:
+                _put_once(s3_client, bucket, entry["s3_key"], (release_dir / entry["relative_path"]).read_bytes(),
+                          summary)
+            _put_once(s3_client, bucket, manifest_key, manifest_bytes, summary)
         pointer = _pointer(model, manifest, manifest_key)
+        if pointer["model_id"] == "releases":
+            raise StageBlocked("RESEARCH_POINTER_INVALID", "model id 'releases' is reserved for release payloads")
         pointer_key = f"{prefix}{pointer['model_id']}/manifest.json"
         body = (json.dumps(pointer, indent=2, sort_keys=True) + "\n").encode()
-        s3_client.put_object(Bucket=bucket, Key=pointer_key, Body=body, ServerSideEncryption=SSE,
-                             Metadata={"sha256": _sha(body)})
+        if _existing_sha(s3_client, bucket, pointer_key) == _sha(body):
+            summary["pointers_unchanged"].append(pointer_key)
+        else:
+            s3_client.put_object(Bucket=bucket, Key=pointer_key, Body=body, ServerSideEncryption=SSE,
+                                 Metadata={"sha256": _sha(body)})
         summary["pointers"].append(pointer_key)
         active_ids.add(pointer["model_id"])
     # Retire pointers this sync owns for models no longer active.

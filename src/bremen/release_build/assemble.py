@@ -467,12 +467,19 @@ def _golden_files(
 
 def _file_ref(
     *, role: str, relative_path: str, release_id: str, path: Path,
-    require_size: bool = True,
+    require_size: bool = True, key_prefix: str = "",
 ) -> dict[str, Any]:
+    """``key_prefix`` (default empty: the historical ``releases/<release_id>/`` layout, used by
+    every existing release) places a NEW release's immutable objects under
+    ``<key_prefix>releases/<release_id>/``. The key is part of the manifest and thus of the
+    release digest; it is never changed for an existing release."""
+    if key_prefix and (key_prefix.startswith("/") or not key_prefix.endswith("/")
+                       or any(seg in ("", ".", "..") for seg in key_prefix[:-1].split("/"))):
+        raise ValueError(f"invalid release key prefix: {key_prefix!r}")
     ref: dict[str, Any] = {
         "role": role,
         "relative_path": relative_path,
-        "s3_key": f"releases/{release_id}/{relative_path}",
+        "s3_key": f"{key_prefix}releases/{release_id}/{relative_path}",
         "sha256": _sha256_file(path),
     }
     if require_size:
