@@ -831,6 +831,8 @@ def test_release_request_workflow_stops_at_publish():
     deploy_wf = (wf / "xrd-release-deploy.yml").read_text()
     assert "workflow_dispatch" in deploy_wf and "--authorization" in deploy_wf
     assert "workflow_call" not in deploy_wf
+    # deploy-verify needs the local Worker: the capability is declared at workflow level only
+    assert "env:\n  XRD_RUNNER_CAPABILITIES: worker-docker-local\n" in deploy_wf
 
 
 def test_engine_calls_use_runner_engine_when_present(tmp_path, monkeypatch):
