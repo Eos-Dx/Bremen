@@ -292,6 +292,15 @@ def build_stage(
 
     # --- dependency closure ------------------------------------------
     requirements, excluded = release_requirements(toc)
+    # Release inputs beyond the TOC are resolved automatically from the private
+    # extractor registry by the TOC's feature contract (explicit per-release
+    # inputs still take precedence); the loaders below verify every byte.
+    from bremen.release_pipeline.release_inputs import resolve_release_inputs
+
+    release_inputs = resolve_release_inputs(
+        ctx.env.store, feature_library_input_dir(ctx, release_id),
+        resolved["output_contract"]["feature_set"],
+    )
     feature_library = load_feature_library_input(
         feature_library_input_dir(ctx, release_id),
         feature_set=resolved["output_contract"]["feature_set"],
@@ -475,6 +484,7 @@ def build_stage(
         }
     if input_reader is not None:
         build_record["input_reader"] = dict(input_reader)
+    build_record["release_inputs"] = release_inputs
     write_json(prov / "build.json", build_record)
 
     # --- manifest ----------------------------------------------------
@@ -576,6 +586,7 @@ def build_stage(
         summary["feature_library"] = dict(feature_library["block"])
     if input_reader is not None:
         summary["input_reader"] = dict(input_reader)
+    summary["release_inputs"] = {k: v for k, v in release_inputs.items() if k != "files"}
     write_json(work / "BUILD_SUMMARY.json", summary)
     return {
         "release_id": rid,
