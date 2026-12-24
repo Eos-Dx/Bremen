@@ -50,7 +50,8 @@ def test_reused_components_and_research_controls_present():
     html = _page()
     for element_id in ("cr-model-info", "cr-container-list", "cr-analyze-btn",
                        "cr-decision-card", "cr-job-list", "cr-event-list",
-                       "cr-research-models", "cr-research-info", "cr-research-confirm-all"):
+                       "cr-research-models", "cr-research-info", "cr-analyze-research-btn",
+                       "cr-research-confirm", "cr-research-confirm-run"):
         assert f'id="{element_id}"' in html
     # No separate research page is embedded.
     assert 'id="research-grid"' not in html
@@ -82,7 +83,40 @@ def test_non_clinical_wording_and_no_invented_class_labels():
 def test_full_container_research_run_requires_explicit_confirmation():
     js = _js()
     start = js[js.index("function researchStart(){"):js.index("function researchPoll(")]
-    assert "cr-research-confirm-all" in start and "conf.checked" in start
+    # No hidden checkbox: the run starts only after the click-time confirmation.
+    assert "research.confirmed!==true)return" in start and "research.confirmed=false" in start
+    assert "cr-research-confirm-all" not in _page()
+    request = js[js.index("function researchRequestRun(){"):js.index("function researchCancelRun(")]
+    assert "c.hidden=false" in request and "researchStart" not in request
+    confirm = js[js.index("function researchConfirmRun(){"):js.index("function researchStart(){")]
+    assert "research.confirmed=true;researchStart()" in confirm
+
+
+def test_separate_analyze_research_button_enabled_when_compatible():
+    html = _page()
+    assert 'id="cr-analyze-btn" onclick="startAnalysis()"' in html
+    assert 'id="cr-analyze-research-btn" onclick="researchRequestRun()"' in html
+    assert ">Analyze Research</button>" in html
+    js = _js()
+    ready = js[js.index("function researchUpdateReadiness(){"):js.index("function researchRequestRun(){")]
+    assert "getElementById('cr-analyze-research-btn')" in ready
+    assert "research.compat==='COMPATIBLE'&&!busy" in ready
+    panel = js[js.index("function rShowResearchPanel(on){"):js.index("function researchDeactivate(){")]
+    assert "getElementById('cr-analyze-btn');if(mb)mb.classList.toggle('hidden',!!on)" in panel
+
+
+def test_result_shows_percentage_progress_latency_and_not_evaluable_reason():
+    js = _js()
+    assert "function rPct(v){return (typeof v==='number'&&isFinite(v))?(v*100).toFixed(1)+'%'" in js
+    assert "uncalibrated percentage of the positive-class model score" in js
+    assert "measurements_processed" in js and "measurements_total" in js
+    assert "rProgress(d);setTimeout(function(){researchPoll(jobId)},2000)" in js
+    assert "Date.parse(d.started_at" in js and "Date.parse(d.finished_at" in js
+    render = js[js.index("function researchRenderJob(d,httpStatus){"):js.index("function researchRuns(")]
+    assert ">NOT_EVALUABLE</div>" in render and "Scientific reason:" in render
+    assert "r.status==='EVALUATED'" in render
+    # Score/threshold values come from the job result only (no recomputation).
+    assert "rPct(sc)" in render and "rPct(thr)" in render
 
 
 def test_mri_flow_untouched_when_research_inactive():

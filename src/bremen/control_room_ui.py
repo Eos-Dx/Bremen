@@ -50,7 +50,12 @@ _CSS = """
 .cr-research-banner{background:var(--tint-pending);color:var(--status-pending);border-radius:6px;padding:var(--sp-8) var(--sp-12);font-size:var(--fs-13);margin-bottom:var(--sp-12)}
 .cr-research-block{font-size:var(--fs-13);color:var(--status-error);line-height:1.5}
 .cr-research-detail,.cr-research-note,.cr-research-sub{font-size:var(--fs-11);color:var(--text-secondary);margin-top:var(--sp-4)}
-.cr-research-confirm{display:block;font-size:var(--fs-11);color:var(--text-secondary);margin-top:var(--sp-8)}
+.cr-research-confirm{display:block;font-size:var(--fs-11);color:var(--text-secondary);margin-top:var(--sp-8);border:1px solid var(--accent);border-radius:var(--radius-card);padding:var(--sp-8);background:var(--bg-card,#fff)}
+.cr-research-confirm-actions{display:flex;gap:var(--sp-8);margin-top:var(--sp-8)}
+.cr-research-confirm-actions button{flex:1}
+#cr-analyze-research-btn{margin-top:0}
+.cr-research-score{font-size:var(--fs-17);font-weight:600}
+.cr-research-notevaluable{font-weight:600}
 .cr-research-table{width:100%;border-collapse:collapse;font-size:var(--fs-11);margin-top:var(--sp-8)}
 .cr-research-table th,.cr-research-table td{border-bottom:1px solid var(--border);padding:4px;text-align:left;vertical-align:top;word-break:break-all}
 body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg-page);color:var(--text-primary);line-height:1.5;-webkit-font-smoothing:antialiased;overflow-x:hidden}
@@ -1036,7 +1041,7 @@ var RV1=baseUrl+'/demo/api/research/v1';
 var RH=baseUrl+'/demo/api/research/hosted/v1';
 function rJobBase(jobId){return String(jobId||'').indexOf('rh-')===0?RH:RV1}
 var RESEARCH_HISTORY_KEY='bremen_research_runs';
-var research={active:false,models:[],model:null,detail:null,source:null,compat:null,pipelineHtml:null,seq:0,jobId:null};
+var research={active:false,models:[],model:null,detail:null,source:null,compat:null,pipelineHtml:null,seq:0,jobId:null,confirmed:false,t0:null};
 var RESEARCH_BLOCKED={
   study_authorization_required:'This container is not covered by an active study authorization for this model. Ask the data owner to issue one (see the Research API docs).',
   research_sources_refused_on_hosted_deployment:'Real H5 research execution is disabled on this hosted deployment by policy.',
@@ -1118,8 +1123,10 @@ function rBlocked(stageId,code,detail){
   return false;
 }
 function rShowResearchPanel(on){
-  var c=document.getElementById('cr-research-confirm');if(c)c.hidden=!on;
-  var cb=document.getElementById('cr-research-confirm-all');if(cb)cb.checked=false;
+  var c=document.getElementById('cr-research-confirm');if(c)c.hidden=true;
+  research.confirmed=false;
+  var mb=document.getElementById('cr-analyze-btn');if(mb)mb.classList.toggle('hidden',!!on);
+  var rb=document.getElementById('cr-analyze-research-btn');if(rb){rb.classList.toggle('hidden',!on);rb.disabled=true}
   var info=document.getElementById('cr-research-info');if(info&&!on)info.innerHTML='';
   var up=document.getElementById('cr-upload-area');
   if(up){if(on){up.dataset.researchHidden='true';up.classList.add('hidden')}else if(up.dataset.researchHidden==='true'){delete up.dataset.researchHidden;if(up.dataset.uploadEnabled!=='false')up.classList.remove('hidden')}}
@@ -1247,14 +1254,27 @@ function researchCheckCompatibility(){
   }).catch(function(){research.compat='BLOCKED';rStage('rstage-compat','failed','Compatibility check unavailable.');researchUpdateReadiness()});
 }
 function researchUpdateReadiness(){
-  var btn=document.getElementById('cr-analyze-btn');if(!btn)return;
+  var btn=document.getElementById('cr-analyze-research-btn');if(!btn)return;
   var busy=jobState==='submitting'||jobState==='running';
-  var conf=document.getElementById('cr-research-confirm-all');
-  btn.disabled=!(research.detail&&research.source&&research.compat==='COMPATIBLE'&&conf&&conf.checked&&!busy);
+  btn.disabled=!(research.detail&&research.source&&research.compat==='COMPATIBLE'&&!busy);
+  if(btn.disabled){var c=document.getElementById('cr-research-confirm');if(c)c.hidden=true;research.confirmed=false}
+}
+// Analyze Research: nothing runs until the user confirms the full-container run at click time.
+function researchRequestRun(){
+  var btn=document.getElementById('cr-analyze-research-btn');if(!btn||btn.disabled)return;
+  var c=document.getElementById('cr-research-confirm');if(!c)return;
+  var t=document.getElementById('cr-research-confirm-text');
+  if(t)t.textContent='Score every unit in '+((research.source&&research.source.name)||'the selected container')+' with '+(research.model||'the research model')+'?';
+  c.hidden=false;
+}
+function researchCancelRun(){var c=document.getElementById('cr-research-confirm');if(c)c.hidden=true;research.confirmed=false}
+function researchConfirmRun(){
+  var c=document.getElementById('cr-research-confirm');if(c)c.hidden=true;
+  research.confirmed=true;researchStart();
 }
 function researchStart(){
-  var conf=document.getElementById('cr-research-confirm-all');
-  if(!research.source||research.compat!=='COMPATIBLE'||!conf||!conf.checked)return;
+  if(!research.source||research.compat!=='COMPATIBLE'||research.confirmed!==true)return;
+  research.confirmed=false;research.t0=Date.now();
   currentJobId=null;
   ['rstage-accepted','rstage-runner','rstage-results'].forEach(function(id){var el=document.getElementById(id);if(el){el.className='cr-stage';var i=el.querySelector('.cr-stage-icon');if(i){i.textContent='\u25CF';i.className='cr-stage-icon pending'}}});
   setState('submitting');rStage('rstage-accepted','active');researchUpdateReadiness();
@@ -1273,10 +1293,24 @@ function researchPoll(jobId){
   rJson(rJobBase(jobId)+'/jobs/'+encodeURIComponent(jobId)).then(function(x){
     if(research.jobId!==jobId)return;
     var d=x.d;
-    if(x.s===200&&(d.status==='QUEUED'||d.status==='RUNNING')){setTimeout(function(){researchPoll(jobId)},2000);return}
+    if(x.s===200&&(d.status==='QUEUED'||d.status==='RUNNING')){rProgress(d);setTimeout(function(){researchPoll(jobId)},2000);return}
     researchRenderJob(d,x.s);
   }).catch(function(){rStage('rstage-runner','failed','Lost contact with the Research API.');setState('failed')});
 }
+function rElapsed(){return research.t0?((Date.now()-research.t0)/1000).toFixed(1)+' s':'\u2014'}
+function rProgressText(d){
+  var p=d.progress||{};var parts=[d.status==='QUEUED'?'queued':(p.phase||'running').replace(/_/g,' ')];
+  if(typeof p.measurements_total==='number')parts.push((p.measurements_processed||0)+'/'+p.measurements_total+' measurements');
+  if(typeof p.units_total==='number')parts.push((p.units_processed||0)+'/'+p.units_total+' unit(s)');
+  return parts.join(' \u00B7 ');
+}
+function rProgress(d){rStage('rstage-runner','active',rProgressText(d)+' \u00B7 elapsed '+rElapsed())}
+function rLatency(d){
+  var a=Date.parse(d.started_at||''),b=Date.parse(d.finished_at||'');
+  var server=(isFinite(a)&&isFinite(b))?((b-a)/1000).toFixed(1)+' s':'\u2014';
+  return 'Latency '+server+' (Research API job start \u2192 finish)'+(research.t0?' \u00B7 '+rElapsed()+' since Analyze Research':'');
+}
+function rPct(v){return (typeof v==='number'&&isFinite(v))?(v*100).toFixed(1)+'%':'\u2014'}
 function researchRenderJob(d,httpStatus){
   researchRemember({job_id:d.job_id,status:d.status,outcome:d.outcome});
   if(httpStatus&&httpStatus!==200){rBlocked('rstage-runner',d.error||String(httpStatus));return}
@@ -1286,17 +1320,28 @@ function researchRenderJob(d,httpStatus){
   rStage('rstage-runner','completed','Executed by the Model Runner.');
   var results=d.results||[];
   if(!results.length){rBlocked('rstage-results',d.outcome||'NOT_EVALUABLE',(((d.context||{}).preparation||{}).reasons||[]).join(', '));loadJobHistory();return}
-  rStage('rstage-results','completed',results.length+' unit(s) \u00B7 outcome '+(d.outcome||'\u2014'));
-  var html='<div class="cr-decision-headline">Research result</div><div class="cr-research-sub">Research score \u2014 not a clinical probability, uncalibrated.</div><table class="cr-research-table"><tr><th>Unit</th><th>Status</th><th>Research score</th><th>Frozen threshold</th><th>Margin</th><th>Research classification</th><th>Release executed by Worker</th><th>Reasons</th></tr>';
+  var evaluated=results.filter(function(r){return r.status==='EVALUATED'});
+  var footer='<div class="cr-research-detail">'+rEsc(rProgressText(d))+' \u00B7 '+rEsc(rLatency(d))+'</div>';
+  if(!evaluated.length){
+    var why=[];results.forEach(function(r){(r.reasons||[]).forEach(function(x){if(why.indexOf(x)<0)why.push(x)})});
+    rStage('rstage-results','blocked',(d.outcome||'NOT_EVALUABLE')+' \u2014 '+(why[0]||rBlockedText('NOT_EVALUABLE')));
+    rCard('<div class="cr-decision-headline">NOT_EVALUABLE</div><div class="cr-research-block"><span class="cr-research-notevaluable">This container cannot be processed by this research model.</span>'+
+      '<div class="cr-research-detail">Scientific reason: <code>'+rEsc(why.join(', ')||'not reported')+'</code></div>'+
+      '<div class="cr-research-detail">No score was produced; nothing is wrong with the run itself.</div></div>'+footer+
+      '<div class="cr-research-detail">Model '+rEsc(d.model_id)+' \u00B7 v'+rEsc((d.model||{}).model_version)+' \u00B7 release '+rEsc((d.model||{}).release_id)+'</div>',true);
+    setState('completed');researchUpdateReadiness();loadJobHistory();return;
+  }
+  rStage('rstage-results','completed',results.length+' unit(s) \u00B7 outcome '+(d.outcome||'\u2014')+' \u00B7 '+rLatency(d));
+  var html='<div class="cr-decision-headline">Research result</div><div class="cr-research-sub">Research score \u2014 not a clinical probability, uncalibrated. Shown as an uncalibrated percentage of the positive-class model score.</div><table class="cr-research-table"><tr><th>Unit</th><th>Status</th><th>Research score</th><th>Frozen threshold</th><th>Margin</th><th>Research classification</th><th>Release executed by Worker</th><th>Reasons</th></tr>';
   results.forEach(function(r){
     var thr=(r.frozen_threshold||{}).value;var sc=r.research_score;var rel=r.executed_release||{};
     var hasBoth=typeof sc==='number'&&isFinite(sc)&&typeof thr==='number'&&isFinite(thr);
     var margin=hasBoth?(sc-thr):null;
     var cls=hasBoth?((sc>=thr?'above':'below')+' frozen threshold (research only)'):'\u2014';
     var label=r.registered_class_label?String(r.registered_class_label):'class label not declared by release';
-    html+='<tr><td>'+rEsc(r.analysis_unit_id)+'</td><td>'+rEsc(r.status)+'</td><td>'+rEsc(sc===null||sc===undefined?'\u2014':sc)+'</td><td>'+rEsc(thr===null||thr===undefined?'\u2014':thr)+'</td><td>'+rEsc(margin===null?'\u2014':(margin>=0?'+':'')+margin.toFixed(4))+'</td><td>'+rEsc(cls)+'<br><span class="cr-research-detail">'+rEsc(label)+'</span></td><td>'+rEsc(rel.manifest_digest||('none ('+(rel.attribution||'unattributed')+')'))+'</td><td>'+rEsc((r.reasons||[]).join(', '))+'</td></tr>';
+    html+='<tr><td>'+rEsc(r.analysis_unit_id)+'</td><td>'+rEsc(r.status)+'</td><td><span class="cr-research-score">'+rEsc(rPct(sc))+'</span><br><span class="cr-research-detail">'+rEsc(sc===null||sc===undefined?'\u2014':sc)+'</span></td><td>'+rEsc(rPct(thr))+'<br><span class="cr-research-detail">'+rEsc(thr===null||thr===undefined?'\u2014':thr)+'</span></td><td>'+rEsc(margin===null?'\u2014':(margin>=0?'+':'')+margin.toFixed(4))+'</td><td>'+rEsc(cls)+'<br><span class="cr-research-detail">'+rEsc(label)+'</span></td><td>'+rEsc(rel.manifest_digest||('none ('+(rel.attribution||'unattributed')+')'))+'</td><td>'+rEsc((r.reasons||[]).join(', '))+'</td></tr>';
   });
-  html+='</table><div class="cr-research-detail">Model '+rEsc(d.model_id)+' \u00B7 v'+rEsc((d.model||{}).model_version)+' \u00B7 release '+rEsc((d.model||{}).release_id)+' \u00B7 data use '+rEsc(d.data_use_class)+'</div>';
+  html+='</table>'+footer+'<div class="cr-research-detail">Model '+rEsc(d.model_id)+' \u00B7 v'+rEsc((d.model||{}).model_version)+' \u00B7 release '+rEsc((d.model||{}).release_id)+' \u00B7 data use '+rEsc(d.data_use_class)+'</div>';
   rCard(html,false);setState('completed');researchUpdateReadiness();loadJobHistory();
 }
 function researchRuns(){try{var s=_getSessionStorage();return s?JSON.parse(s.getItem(RESEARCH_HISTORY_KEY)||'[]'):[]}catch(e){return []}}
@@ -1318,11 +1363,14 @@ function researchHistory(){
 }
 function openResearchRun(jobId){
   if(!research.active)return;
-  research.jobId=jobId;rRenderPipeline();resetEventPanel();research.seq=0;
+  research.jobId=jobId;research.t0=null;rRenderPipeline();resetEventPanel();research.seq=0;
   rStage('rstage-release',research.detail?'completed':'active');
   rJson(rJobBase(jobId)+'/jobs/'+encodeURIComponent(jobId)).then(function(x){if(research.jobId===jobId)researchRenderJob(x.d,x.s)});
 }
 window.onResearchModelSelect=onResearchModelSelect;
+window.researchRequestRun=researchRequestRun;
+window.researchConfirmRun=researchConfirmRun;
+window.researchCancelRun=researchCancelRun;
 window.openResearchRun=openResearchRun;
 
 window.loadContainerCatalog=loadContainerCatalog;
@@ -1396,7 +1444,7 @@ def build_control_room_page(
         </div>
         <div class="cr-field-table" id="cr-research-models"></div>
         <div class="cr-field-table" id="cr-research-info"></div>
-        <label class="cr-research-confirm" id="cr-research-confirm" hidden><input type="checkbox" id="cr-research-confirm-all" onchange="updateReadiness()"> Score every unit in the container (research run, required)</label>
+        
       </div>
 
       <div class="cr-card">
@@ -1411,6 +1459,12 @@ def build_control_room_page(
       </div>
 
       <button class="btn-primary" id="cr-analyze-btn" onclick="startAnalysis()" disabled aria-label="Start analysis">Analyze</button>
+      <button class="btn-primary hidden" id="cr-analyze-research-btn" onclick="researchRequestRun()" disabled aria-label="Analyze research (research only)">Analyze Research</button>
+      <div class="cr-research-confirm" id="cr-research-confirm" role="dialog" aria-label="Confirm full-container research run" hidden>
+        <div id="cr-research-confirm-text">Score every unit in the selected container with the research model?</div>
+        <div class="cr-research-detail">Research only &middot; not clinically validated &middot; not for clinical use.</div>
+        <div class="cr-research-confirm-actions"><button class="btn-small" id="cr-research-confirm-run" onclick="researchConfirmRun()">Confirm and run</button><button class="btn-small" id="cr-research-confirm-cancel" onclick="researchCancelRun()">Cancel</button></div>
+      </div>
 
       <div class="cr-card">
         <div class="cr-card-title">Source</div>
