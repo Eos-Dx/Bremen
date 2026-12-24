@@ -51,6 +51,38 @@ def normalize_context_permissions(root: Path) -> None:
             os.chmod(os.path.join(current, name), 0o644)
 
 
+WORKER_LOCK_RELATIVE = "tools/release_pipeline/worker-requirements.lock"
+
+
+def stage_worker_wheels(snapshot: Path, mirror: Path) -> list[dict[str, str]]:
+    """Copy the hash-locked Harness wheels into the build context (verified).
+
+    Each ``name==version --hash=sha256:H`` pin must resolve to exactly one
+    wheel in the private prefetched wheelhouse whose SHA-256 is ``H``;
+    otherwise the stage is blocked (run ``prefetch-wheels`` first).
+    """
+    from bremen.release_pipeline.context import sha256_file
+
+    target = snapshot / "worker-wheels"
+    target.mkdir(parents=True, exist_ok=True)
+    staged = []
+    by_sha = {}
+    if mirror.is_dir():
+        by_sha = {sha256_file(p): p for p in mirror.glob("*.whl")}
+    for line in (snapshot / WORKER_LOCK_RELATIVE).read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        pin, _, digest = line.partition(" --hash=sha256:")
+        wheel = by_sha.get(digest.strip())
+        if wheel is None:
+            raise StageBlocked("WORKER_DEPENDENCY_UNAVAILABLE",
+                               f"{pin}: no wheel with the locked sha256 in the prefetched wheelhouse")
+        shutil.copyfile(wheel, target / wheel.name)
+        staged.append({"pin": pin, "wheel": wheel.name, "sha256": digest.strip()})
+    return staged
+
+
 def build_worker_image(ctx: RunContext, *, expected_commit: str) -> dict[str, Any]:
     work = ctx.stage_dir("worker-validate")
     snapshot = work / "image-context"
@@ -58,6 +90,7 @@ def build_worker_image(ctx: RunContext, *, expected_commit: str) -> dict[str, An
     if source["commit"] != expected_commit:
         raise StageBlocked("SOURCE_COMMIT_UNAVAILABLE", "commit drift between build and worker image")
     profile = load_target_profile(snapshot)
+    stage_worker_wheels(snapshot, ctx.env.store / "wheelhouse" / profile.mirror_tag)
     normalize_context_permissions(snapshot)
     tag = f"{IMAGE_REPOSITORY}:{source['commit'][:12]}"
     done = docker([

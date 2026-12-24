@@ -97,3 +97,25 @@ def test_input_reader_parses_and_requires_feature_library():
     assert parsed.input_reader is not None and parsed.input_reader.adapter_version == "v1"
     with pytest.raises(InferenceReleaseContractError):
         validate_release_manifest({**_valid_manifest(), "input_reader": dict(BLOCK)})
+
+
+def test_worker_wheels_staged_only_by_locked_sha256(tmp_path):
+    import hashlib
+
+    from bremen.release_pipeline.errors import StageBlocked
+    from bremen.release_pipeline.worker import WORKER_LOCK_RELATIVE, stage_worker_wheels
+
+    mirror, snap = tmp_path / "mirror", tmp_path / "snap"
+    mirror.mkdir()
+    (mirror / "pkg-1.0.0-py3-none-any.whl").write_bytes(b"wheel")
+    (mirror / "other-1.0.0-py3-none-any.whl").write_bytes(b"other")
+    digest = hashlib.sha256(b"wheel").hexdigest()
+    lock = snap / WORKER_LOCK_RELATIVE
+    lock.parent.mkdir(parents=True)
+    lock.write_text(f"# comment\npkg==1.0.0 --hash=sha256:{digest}\n")
+    staged = stage_worker_wheels(snap, mirror)
+    assert [s["wheel"] for s in staged] == ["pkg-1.0.0-py3-none-any.whl"]
+    assert sorted(p.name for p in (snap / "worker-wheels").iterdir()) == ["pkg-1.0.0-py3-none-any.whl"]
+    lock.write_text("pkg==1.0.0 --hash=sha256:" + "0" * 64 + "\n")
+    with pytest.raises(StageBlocked):
+        stage_worker_wheels(snap, mirror)

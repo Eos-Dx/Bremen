@@ -1,0 +1,7 @@
+# Worker validation image: generic platform dependencies of the Harness side
+# (Bremen's H5 inventory reader, used by IR-08 input_reader qualification).
+# Hash-locked for linux/amd64 cp313 (target_profile.json). Installed offline
+# from the private prefetched wheelhouse (store/wheelhouse/<mirror_tag>); never
+# model-specific, and never visible to release environments (plain venvs).
+h5py==3.16.0 --hash=sha256:9300ad32dea9dfc5171f94d5f6948e159ed93e4701280b0f508773b3f582f402
+numpy==2.5.5 --hash=sha256:824025655df929268bfe6b47ed91a00d14209a6f760847cf150be446829e1ce4
