@@ -1,0 +1,36 @@
+name: xrd-research-catalog-sync
+# Mirror the verified research-staging catalog into Bremen's research catalog
+# (XRD_RESEARCH_CATALOG_URI). Started by the private runner's operators after a
+# VERIFIED research-staging deploy or rollback. Deploys nothing and has no
+# Worker/container access.
+#
+# The research-catalog-s3 runner capability (allowlisted for this file only)
+# gives the job temporary (<= 1 h) credentials of the scoped catalog role as an
+# owner-only file path (XRD_RESEARCH_CATALOG_CREDENTIALS_FILE) and outbound
+# HTTPS; the host's own AWS credentials stay unreadable. Without that file the
+# stage BLOCKS (RESEARCH_CATALOG_CREDENTIALS_REQUIRED): no fallback.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "evidence run id for this sync (a new id per sync)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  XRD_RUNNER_CAPABILITIES: research-catalog-s3
+
+jobs:
+  sync:
+    runs-on: [self-hosted, xrd-private]
+    timeout-minutes: 15
+    steps:
+      - name: research-catalog-sync
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          cd "$XRD_REPO_ROOT"
+          PYTHONPATH="$XRD_REPO_PYTHONPATH" "$XRD_BREMEN_PYTHON" -m bremen.release_pipeline research-catalog-sync --run-id "$RUN_ID"

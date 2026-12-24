@@ -78,6 +78,9 @@ ENV_VARS = (
     # Bremen research catalog (s3://bucket/prefix/) mirrored by deploy,
     # rollback and research-catalog-sync; empty -> not mirrored.
     "XRD_RESEARCH_CATALOG_URI",
+    # Path of the runner's temporary, scoped catalog session credentials
+    # (research-catalog-sync workflow only; never a credential value).
+    "XRD_RESEARCH_CATALOG_CREDENTIALS_FILE",
 )
 _RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _FORBIDDEN_EVENT_KEYS = frozenset({"path", "paths", "logged_model_id", "patient_id"})

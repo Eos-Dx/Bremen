@@ -225,6 +225,8 @@ def research_catalog_sync_stage(ctx: RunContext, *, namespace: str = NAMESPACE,
     result = _sync_research(ctx, derived, s3_client)
     if result.get("status") == "not_configured":
         raise StageBlocked("RESEARCH_CATALOG_NOT_CONFIGURED", "XRD_RESEARCH_CATALOG_URI")
+    if result.get("status") == "deferred":
+        raise StageBlocked("RESEARCH_CATALOG_CREDENTIALS_REQUIRED", "XRD_RESEARCH_CATALOG_CREDENTIALS_FILE")
     return {"results": {"namespace": namespace, "research_catalog": result}}
 
 

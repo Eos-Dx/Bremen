@@ -48,8 +48,12 @@ class FakeS3:
             raise KeyError(Key)
         return {"Body": io.BytesIO(self.objects[Key])}
 
-    def put_object(self, *, Bucket, Key, Body, ServerSideEncryption=None, Metadata=None):
+    def put_object(self, *, Bucket, Key, Body, ServerSideEncryption=None, Metadata=None, IfNoneMatch=None):
         assert Bucket == BUCKET
+        if IfNoneMatch == "*" and Key in self.objects:
+            err = Exception("PreconditionFailed")
+            err.response = {"Error": {"Code": "PreconditionFailed"}}
+            raise err
         self.objects[Key] = bytes(Body)
         self.meta[Key] = dict(Metadata or {})
         self.puts.append((Key, ServerSideEncryption))
@@ -68,11 +72,19 @@ class FakeS3:
 
 
 @pytest.fixture()
-def s3(monkeypatch):
+def s3(monkeypatch, tmp_path):
+    """The catalog-sync workflow's view: a scoped session-credentials file is present."""
     fake = FakeS3()
     import boto3
 
-    monkeypatch.setattr(boto3, "client", lambda name, *a, **k: fake)
+    from bremen.release_pipeline import research_catalog as rc
+
+    def no_default_chain(*a, **k):
+        raise AssertionError("default AWS credential chain must never be used")
+
+    monkeypatch.setattr(boto3, "client", no_default_chain)
+    monkeypatch.setattr(rc, "scoped_s3_client", lambda path: fake)
+    monkeypatch.setenv("XRD_RESEARCH_CATALOG_CREDENTIALS_FILE", str(tmp_path / "session.credentials"))
     return fake
 
 
@@ -189,3 +201,71 @@ def test_research_catalog_needs_a_dedicated_s3_prefix(pipeline, s3, monkeypatch,
     with pytest.raises(StageBlocked) as exc:
         deploy.deploy_stage(ctx, authorization=_authz(ctx))
     assert exc.value.reason_code == "RESEARCH_CATALOG_URI_INVALID"
+
+
+# --- scoped credentials (MLOPS-SELF-SERVICE-CATALOG-02) -------------------------------------------
+
+def test_deploy_job_without_scoped_credentials_defers_and_never_uses_default_chain(pipeline, s3, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("XRD_RESEARCH_CATALOG_URI", URI)
+    monkeypatch.delenv("XRD_RESEARCH_CATALOG_CREDENTIALS_FILE")
+    import boto3.session
+
+    monkeypatch.setattr(boto3.session, "Session", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no session")))
+    ctx = _deploy(pipeline)
+    report = ctx.load_stage_report("deploy")["results"]["research_catalog"]
+    assert report["status"] == "deferred" and s3.objects == {}
+    with pytest.raises(StageBlocked) as exc:
+        deploy.research_catalog_sync_stage(ctx)
+    assert exc.value.reason_code == "RESEARCH_CATALOG_CREDENTIALS_REQUIRED"
+
+
+def test_release_objects_are_conditional_creates(pipeline, s3, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("XRD_RESEARCH_CATALOG_URI", URI)
+    calls = []
+    real = s3.put_object
+
+    def spy(**kw):
+        calls.append((kw["Key"], kw.get("IfNoneMatch")))
+        return real(**kw)
+
+    monkeypatch.setattr(s3, "put_object", spy)
+    _deploy(pipeline)
+    immutable = [k for k, _ in calls if not (k.startswith(PREFIX) and k.count("/") == PREFIX.count("/") + 1)]
+    assert immutable and all(dict(calls)[k] == "*" for k in immutable)
+
+
+def _cred_file(tmp_path, *, mode=0o600, expiration=None, token="tok"):
+    import datetime as dt
+
+    exp = expiration or (dt.datetime.now(dt.UTC) + dt.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    p = tmp_path / "session.credentials"
+    p.write_text(f"[xrd-research-catalog]\naws_access_key_id = ASIAX\naws_secret_access_key = sec\n"
+                 f"aws_session_token = {token}\nexpiration = {exp}\n")
+    p.chmod(mode)
+    return p
+
+
+def test_scoped_client_uses_only_the_session_file(tmp_path):
+    from bremen.release_pipeline.research_catalog import scoped_s3_client
+
+    seen = {}
+
+    class Session:
+        def __init__(self, **kw):
+            seen.update(kw)
+
+        def client(self, name):
+            return ("client", name)
+
+    assert scoped_s3_client(str(_cred_file(tmp_path)), session_factory=Session) == ("client", "s3")
+    assert seen["aws_session_token"] == "tok" and seen["aws_access_key_id"] == "ASIAX"
+
+
+@pytest.mark.parametrize("kw", [{"mode": 0o644}, {"expiration": "2020-01-01T00:00:00Z"}, {"token": ""}])
+def test_scoped_client_refuses_unsafe_or_expired_files(tmp_path, kw):
+    from bremen.release_pipeline.research_catalog import scoped_s3_client
+
+    with pytest.raises(StageBlocked) as exc:
+        scoped_s3_client(str(_cred_file(tmp_path, **kw)), session_factory=lambda **k: None)
+    assert exc.value.reason_code == "RESEARCH_CATALOG_CREDENTIALS_INVALID"
+    assert "sec" not in str(exc.value)
