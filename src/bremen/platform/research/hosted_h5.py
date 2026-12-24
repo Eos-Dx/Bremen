@@ -179,7 +179,8 @@ def compatibility(catalog: ResearchCatalog, owner: str, source_id: str, model_id
 
     source_id = _check_source_id(source_id)
     model_id = v1._check_model_id(model_id)
-    contract = v1.release_contract(catalog, catalog.entry(model_id))
+    model_entry = catalog.entry(model_id)
+    contract = v1.release_contract(catalog, model_entry)
     with _hooks.stager(source_id) as path:
         digest = sha256_file(path)
         authorization = policy_authorization(digest, owner)
@@ -187,7 +188,7 @@ def compatibility(catalog: ResearchCatalog, owner: str, source_id: str, model_id
     if inventory.source_sha256 != digest:
         raise ResearchCatalogError("container_changed_during_inspection", 409)
     summary = inventory.summary()
-    extractor = v1._required_extractor(contract)
+    extractor = v1._required_extractor(contract, catalog, model_entry)
     reasons = []
     if not inventory.supported:
         reasons.append("container_schema_unsupported")
@@ -326,11 +327,15 @@ def _run_source(catalog: ResearchCatalog, job: v1.ResearchJob, contract: v1.Rele
         return
     started = time.monotonic()
     job.progress["phase"] = "inventory"
-    prep, feature_vector, _installed = research.prepare_container_features(
-        catalog, job.model_id, path, authorization=authorization,
-        extractor_records=h.extractor_records, feature_vector=contract.feature_vector,
-        progress=v1._set_progress(job, "extraction", "measurements_processed", "measurements_total"),
-    )
+    records = v1.extractor_records_for(catalog, catalog.entry(job.model_id), contract)
+    try:
+        prep, feature_vector, _installed = research.prepare_container_features(
+            catalog, job.model_id, path, authorization=authorization,
+            extractor_records=records, feature_vector=contract.feature_vector,
+            progress=v1._set_progress(job, "extraction", "measurements_processed", "measurements_total"),
+        )
+    finally:
+        v1.close_extractor_records(records)
     timings = {"preparation_seconds": round(time.monotonic() - started, 3)}
     provenance = dict(prep.provenance)
     provenance["study_id"] = authorization.study_id

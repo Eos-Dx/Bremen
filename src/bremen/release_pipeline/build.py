@@ -12,7 +12,14 @@ Builds one self-contained release directory from the resolved inputs only:
   ``wheelhouse/main`` — verified by an offline install + ``pip check``;
 - golden cases + synthetic fixtures generated from the GRS block;
 - provenance (build record, attribution, the TOC itself);
-- manifest validated by ``validate_release_manifest``.
+- manifest validated by ``validate_release_manifest``;
+- optionally (IR-07) the reviewed research feature-extractor wheel, when the
+  private store carries a build input for this exact model version
+  (:data:`FEATURE_LIBRARY_INPUT_SCHEMA`): bundled with role
+  ``feature_library_wheel``, declared in the manifest ``feature_library``
+  block, its pinned dependencies resolved into the main lock + wheelhouse.
+  Without that input the release is byte-identical to a build without this
+  feature.
 
 Reuses ``bremen.release_build`` (wheel builder, file references, manifest
 contract).  No model-specific code: the same function builds any conforming
@@ -21,6 +28,7 @@ model version.
 
 from __future__ import annotations
 
+import re
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -58,12 +66,17 @@ from bremen.release_pipeline.target import (
 )
 
 __all__ = [
+    "FEATURE_LIBRARY_INPUT_FILENAME",
+    "FEATURE_LIBRARY_INPUT_SCHEMA",
     "PLUGIN_INPUT_REQUIREMENTS",
     "RELEASE_WORKFLOW_ID",
     "TRACKING_ONLY_DISTRIBUTIONS",
     "build_stage",
+    "feature_library_input_dir",
+    "load_feature_library_input",
     "release_id_for",
     "release_requirements",
+    "requires_feature_extractor",
 ]
 
 RELEASE_WORKFLOW_ID = "xrd-research"
@@ -75,6 +88,12 @@ PLUGIN_INPUT_REQUIREMENTS: tuple[str, ...] = ("h5py==3.16.0",)
 #: exclusion is recorded in the build record.
 TRACKING_ONLY_DISTRIBUTIONS = frozenset({"mlflow", "mlflow-skinny", "mlflow-tracing"})
 SNAPSHOT_PATHS = ("src", "tools/release_pipeline")
+
+#: Optional per-model-version build input declaring the reviewed research
+#: feature extractor (``<store>/feature_libraries/<release_id>/``).
+FEATURE_LIBRARY_INPUT_SCHEMA = "bremen.release-feature-library-input.v1"
+FEATURE_LIBRARY_INPUT_FILENAME = "feature_library.json"
+_PIN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*==[A-Za-z0-9][A-Za-z0-9.+!_-]*$")
 
 Resolver = Callable[[TargetProfile, list[str], Path, Path], list[dict[str, Any]]]
 
@@ -101,6 +120,108 @@ def release_requirements(toc: dict[str, Any]) -> tuple[list[str], list[str]]:
             raise StageBlocked("RUNTIME_REQUIREMENTS_INVALID", f"{name} pin conflicts with plugin")
         pins.setdefault(name, requirement)
     return [pins[k] for k in sorted(pins)], excluded
+
+
+def feature_library_input_dir(ctx: RunContext, release_id: str) -> Path:
+    return ctx.env.store / "feature_libraries" / release_id
+
+
+def load_feature_library_input(
+    directory: Path, *, feature_set: str, plugin_requirements: list[str],
+) -> dict[str, Any] | None:
+    """Read and verify the optional feature-library build input.
+
+    Returns ``None`` when the directory carries no input (release unchanged).
+    The wheel must sit next to the declaration, match its SHA-256, and its
+    filename must name the declared distribution and version.  The declared
+    ``contract`` is the release's input feature contract (``feature_set``);
+    the manifest carries it in the IR-07 identity form (``contract_identity``).
+    """
+    from packaging.utils import canonicalize_name, parse_wheel_filename
+
+    from bremen.contracts.inference_release import (
+        _IDENTITY_PATTERN,
+        _VERSION_PATTERN,
+        _WHEEL_FILENAME_PATTERN,
+    )
+
+    declaration = directory / FEATURE_LIBRARY_INPUT_FILENAME
+    if not declaration.is_file():
+        return None
+
+    def blocked(reason: str) -> StageBlocked:
+        return StageBlocked("FEATURE_LIBRARY_INVALID", reason)
+
+    try:
+        spec = read_json(declaration)
+    except Exception:  # noqa: BLE001 - categorised refusal
+        raise blocked("declaration unreadable") from None
+    allowed = {"schema_version", "distribution", "version", "contract", "wheel_filename",
+               "wheel_sha256", "requirements"}
+    if not isinstance(spec, dict) or spec.get("schema_version") != FEATURE_LIBRARY_INPUT_SCHEMA:
+        raise blocked("schema_version")
+    if set(spec) - allowed:
+        raise blocked("unsupported fields")
+    wheel_filename = spec.get("wheel_filename")
+    if not isinstance(wheel_filename, str) or not _WHEEL_FILENAME_PATTERN.match(wheel_filename) \
+            or "/" in wheel_filename or ".." in wheel_filename:
+        raise blocked("wheel_filename")
+    wheel = directory / wheel_filename
+    if not wheel.is_file() or sha256_file(wheel) != spec.get("wheel_sha256"):
+        raise blocked("wheel missing or sha256 mismatch")
+    try:
+        wheel_name, wheel_version, _build, _tags = parse_wheel_filename(wheel_filename)
+    except Exception:  # noqa: BLE001 - categorised refusal
+        raise blocked("wheel_filename unparsable") from None
+    distribution = canonicalize_name(str(spec.get("distribution") or ""))
+    version = spec.get("version")
+    if str(wheel_name) != distribution or str(wheel_version) != version:
+        raise blocked("wheel does not name the declared distribution/version")
+    if not _IDENTITY_PATTERN.match(distribution):
+        raise blocked("distribution")
+    if not isinstance(version, str) or not _VERSION_PATTERN.match(version):
+        raise blocked("version must be MAJOR.MINOR.PATCH (release contract)")
+    if spec.get("contract") != feature_set:
+        raise blocked("contract differs from the release feature contract")
+    from bremen.platform.research.release_env_extraction import contract_identity
+
+    contract = contract_identity(feature_set)
+    if not _IDENTITY_PATTERN.match(contract):
+        raise blocked("contract is not an identity")
+    requirements = spec.get("requirements", [])
+    if not isinstance(requirements, list) or not all(
+        isinstance(r, str) and _PIN.match(r) for r in requirements
+    ):
+        raise blocked("requirements must be exact '==' pins")
+    pins = {normalize(r.split("==", 1)[0]): r for r in plugin_requirements}
+    for requirement in requirements:
+        key = normalize(requirement.split("==", 1)[0])
+        if key == distribution:
+            raise blocked("requirements pin the feature library itself")
+        if key in pins and pins[key].split("==", 1)[1] != requirement.split("==", 1)[1]:
+            raise blocked(f"{key} pin conflicts with the release runtime")
+    return {
+        "wheel": wheel,
+        "requirements": sorted(set(requirements), key=lambda r: normalize(r.split("==", 1)[0])),
+        "block": {
+            "distribution": distribution,
+            "version": version,
+            "contract": contract,
+            "wheel_filename": wheel_filename,
+            "wheel_sha256": spec["wheel_sha256"],
+        },
+    }
+
+
+def requires_feature_extractor(toc: dict[str, Any]) -> bool:
+    """Whether the TOC's feature contract needs a feature extractor.
+
+    ``features.feature_contract`` is either a hash reference to the feature
+    contract the model consumes (extraction required) or the schema's
+    ``{"NOT_APPLICABLE": <justification>}`` (raw/fixture features; none).
+    """
+    contract = toc["features"]["feature_contract"]
+    return not (isinstance(contract, dict) and "NOT_APPLICABLE" in contract)
 
 
 def _runtime_block(
@@ -171,11 +292,32 @@ def build_stage(
 
     # --- dependency closure ------------------------------------------
     requirements, excluded = release_requirements(toc)
+    feature_library = load_feature_library_input(
+        feature_library_input_dir(ctx, release_id),
+        feature_set=resolved["output_contract"]["feature_set"],
+        plugin_requirements=requirements,
+    )
+    # Portable executable release: a feature contract that needs extraction
+    # is never published without its bundled, checksummed extractor.
+    if feature_library is None and requires_feature_extractor(toc):
+        raise StageBlocked(
+            "FEATURE_LIBRARY_REQUIRED",
+            "the feature contract requires a release-bound feature extractor; "
+            "no feature-library build input is declared for this model version",
+        )
+    # The plugin wheel's Requires-Dist stays the release's runtime pins; the
+    # extractor's own pins only join the resolved main-environment closure.
+    env_requirements = list(requirements)
+    if feature_library is not None:
+        env_requirements = sorted(
+            {*requirements, *feature_library["requirements"]},
+            key=lambda r: normalize(r.split("==", 1)[0]),
+        )
     mirror = ctx.env.store / "wheelhouse" / profile.mirror_tag
-    closure = resolver(profile, requirements, mirror, work / "closure")
+    closure = resolver(profile, env_requirements, mirror, work / "closure")
     transitive = sorted(
         c["normalized_name"] for c in closure
-        if c["normalized_name"] not in {normalize(r.split("==", 1)[0]) for r in requirements}
+        if c["normalized_name"] not in {normalize(r.split("==", 1)[0]) for r in env_requirements}
     )
 
     # --- release directory -------------------------------------------
@@ -186,6 +328,12 @@ def build_stage(
     wheel = build_plugin_wheel(
         release / "plugin", source_root=snapshot / "src", requires_dist=tuple(requirements),
     )
+    if feature_library is not None:
+        feature_wheel = release / "feature_library" / feature_library["block"]["wheel_filename"]
+        feature_wheel.parent.mkdir()
+        shutil.copyfile(feature_library["wheel"], feature_wheel)
+        if sha256_file(feature_wheel) != feature_library["block"]["wheel_sha256"]:
+            raise StageBlocked("FEATURE_LIBRARY_INVALID", "copied wheel")
     artifact_src = ctx.from_store_key(resolved["artifact"]["store_key"])
     artifact_name = Path(resolved["artifact"]["path_in_model"]).name
     model_file = release / "model" / artifact_name
@@ -284,7 +432,7 @@ def build_stage(
         "clinical_use": "NOT_AUTHORIZED",
         "activation": "NOT_ACTIVATED",
     })
-    write_json(prov / "build.json", {
+    build_record = {
         "schema_version": "bremen.release-build.v1",
         "release_id": release_id,
         "variant": CONTRACT_FEATURE_VECTOR_VARIANT,
@@ -310,13 +458,22 @@ def build_stage(
         "main_lock_sha256": sha256_file(lock),
         "hash_locked_main": True,
         "toc_sha256": resolved["toc"]["sha256_file_bytes"],
-    })
+    }
+    if feature_library is not None:
+        build_record["feature_library"] = {
+            **feature_library["block"],
+            "requirements": feature_library["requirements"],
+        }
+    write_json(prov / "build.json", build_record)
 
     # --- manifest ----------------------------------------------------
     rid = release_id
     files = [
         _file_ref(role="plugin_wheel", relative_path=f"plugin/{wheel.path.name}",
                   release_id=rid, path=wheel.path),
+        *([_file_ref(role="feature_library_wheel",
+                     relative_path=f"feature_library/{feature_wheel.name}",
+                     release_id=rid, path=feature_wheel)] if feature_library is not None else []),
         _file_ref(role="model_artifact", relative_path=f"model/{artifact_name}",
                   release_id=rid, path=model_file),
         _file_ref(role="config", relative_path="configs/runtime.json",
@@ -370,6 +527,8 @@ def build_stage(
             "provenance_reference": "provenance/build.json",
         },
     }
+    if feature_library is not None:
+        manifest["feature_library"] = dict(feature_library["block"])
     try:
         validate_release_manifest(manifest)
     except InferenceReleaseContractError as exc:
@@ -400,6 +559,8 @@ def build_stage(
         "base_image": profile.base_image,
         "target_profile_sha256": profile.sha256,
     }
+    if feature_library is not None:
+        summary["feature_library"] = dict(feature_library["block"])
     write_json(work / "BUILD_SUMMARY.json", summary)
     return {
         "release_id": rid,
