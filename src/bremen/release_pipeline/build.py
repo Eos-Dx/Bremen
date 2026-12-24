@@ -98,6 +98,24 @@ _PIN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*==[A-Za-z0-9][A-Za-z0-9.+!_-]*$")
 Resolver = Callable[[TargetProfile, list[str], Path, Path], list[dict[str, Any]]]
 
 
+def release_key_prefix(ctx: RunContext) -> str:
+    """Object-key prefix for a NEW research release.
+
+    When the runner configures the research catalog (``XRD_RESEARCH_CATALOG_URI``,
+    ``s3://bucket/<prefix>/``) new releases are laid out under ``<prefix>releases/<release_id>/``,
+    i.e. inside the catalog's own storage scope. Unset -> ``""``: the historical bucket-root
+    ``releases/<release_id>/`` layout (unchanged for MRI and for every existing release)."""
+    uri = ctx.env.get("XRD_RESEARCH_CATALOG_URI")
+    if not uri:
+        return ""
+    from bremen.release_pipeline.research_catalog import _bucket_prefix
+
+    try:
+        return _bucket_prefix(uri)[1]
+    except StageBlocked:  # an invalid catalog URI is refused by the sync, not by the build
+        return ""
+
+
 def release_id_for(name: str, version: str) -> str:
     return f"{name}-v{version}"
 
@@ -489,34 +507,35 @@ def build_stage(
 
     # --- manifest ----------------------------------------------------
     rid = release_id
+    key_prefix = release_key_prefix(ctx)
     files = [
         _file_ref(role="plugin_wheel", relative_path=f"plugin/{wheel.path.name}",
-                  release_id=rid, path=wheel.path),
+                  release_id=rid, key_prefix=key_prefix, path=wheel.path),
         *([_file_ref(role="feature_library_wheel",
                      relative_path=f"feature_library/{feature_wheel.name}",
-                     release_id=rid, path=feature_wheel)] if feature_library is not None else []),
+                     release_id=rid, key_prefix=key_prefix, path=feature_wheel)] if feature_library is not None else []),
         _file_ref(role="model_artifact", relative_path=f"model/{artifact_name}",
-                  release_id=rid, path=model_file),
+                  release_id=rid, key_prefix=key_prefix, path=model_file),
         _file_ref(role="config", relative_path="configs/runtime.json",
-                  release_id=rid, path=configs / "runtime.json"),
+                  release_id=rid, key_prefix=key_prefix, path=configs / "runtime.json"),
         _file_ref(role="config", relative_path="configs/output_contract.json",
-                  release_id=rid, path=configs / "output_contract.json"),
+                  release_id=rid, key_prefix=key_prefix, path=configs / "output_contract.json"),
         _file_ref(role="requirements_lock", relative_path="requirements/main.lock",
-                  release_id=rid, path=lock),
+                  release_id=rid, key_prefix=key_prefix, path=lock),
     ]
     for record in ("build.json", "attribution.json", "training_output_contract.json"):
         files.append(_file_ref(role="provenance", relative_path=f"provenance/{record}",
-                               release_id=rid, path=prov / record))
+                               release_id=rid, key_prefix=key_prefix, path=prov / record))
     for item in closure:
         files.append(_file_ref(role="dependency_wheel",
                                relative_path=f"wheelhouse/main/{item['filename']}",
-                               release_id=rid, path=wheelhouse / item["filename"]))
+                               release_id=rid, key_prefix=key_prefix, path=wheelhouse / item["filename"]))
     golden_refs = [_file_ref(role="golden_cases", relative_path="golden_tests/cases.json",
-                             release_id=rid, path=release / "golden_tests" / "cases.json")]
+                             release_id=rid, key_prefix=key_prefix, path=release / "golden_tests" / "cases.json")]
     for item in fixtures:
         relative = f"golden_tests/fixtures/{item['fixture']}"
         golden_refs.append(_file_ref(role="golden_fixture", relative_path=relative,
-                                     release_id=rid, path=release / relative))
+                                     release_id=rid, key_prefix=key_prefix, path=release / relative))
     manifest = {
         "schema_version": SCHEMA_ID,
         "release_id": rid,
