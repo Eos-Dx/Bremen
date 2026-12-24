@@ -298,7 +298,60 @@ def release_contract(catalog: ResearchCatalog, entry: Any) -> ReleaseContract:
     return contract
 
 
-def _required_extractor(contract: ReleaseContract) -> dict[str, Any]:
+def extractor_records_for(catalog: Any, entry: Any, contract: ReleaseContract, *,
+                          install: bool = True) -> Iterable[Any]:
+    """The ``extractor_records`` that serve ``contract``'s release.
+
+    Portable-release rule: research extraction runs the verified
+    release-bound extractor only.  A release whose verified manifest declares
+    a ``feature_library`` discovers and runs its extractor inside its own
+    installed main environment
+    (:mod:`bremen.platform.research.release_env_extraction`).  A release that
+    declares none gets no extractor (``FEATURE_EXTRACTOR_UNAVAILABLE``):
+    image-installed ``xrd.feature_extractors`` entry points are never
+    substituted.  An explicitly injected :attr:`Hooks.extractor_records`
+    (tests / embedding callers) is used as given.  With ``install=False``
+    (status views) a release that is not READY in the local cache is reported
+    unavailable instead of being installed.
+    """
+    from bremen.platform.research.feature_extractors import ExtractorRecord
+    from bremen.platform.research.release_env_extraction import (
+        PROBLEM_UNAVAILABLE,
+        release_env_extractors,
+        release_feature_library,
+    )
+
+    records = hooks().extractor_records
+    if records is not None:
+        return records
+    if release_feature_library(contract.manifest) is None or catalog is None or entry is None:
+        return (ExtractorRecord(entry_point="release:*", problem="release_feature_library_missing"),)
+    unavailable = (ExtractorRecord(entry_point="release:*", problem=PROBLEM_UNAVAILABLE),)
+    try:
+        cache = catalog.release_cache()
+        if install:
+            installed = cache.install(entry)
+        else:
+            reference = cache.resolve(entry)
+            marker = cache.read_ready(reference.digest)
+            if marker is None:
+                return (ExtractorRecord(entry_point="release:*", problem="release_environment_not_ready"),)
+            installed = cache._installed(reference, marker)
+    except Exception:  # noqa: BLE001 - reported as an unavailable extractor
+        _log.warning("bremen.research.extractor.release_env_unavailable")
+        return unavailable
+    if contract.release_digest and installed.manifest_sha256 != contract.release_digest:
+        return unavailable
+    return release_env_extractors(installed) or unavailable
+
+
+def close_extractor_records(records: Any) -> None:
+    close = getattr(records, "close", None)
+    if callable(close):
+        close()
+
+
+def _required_extractor(contract: ReleaseContract, catalog: Any = None, entry: Any = None) -> dict[str, Any]:
     fv = contract.feature_vector
     pin = fv.get("feature_extractor") if isinstance(fv.get("feature_extractor"), Mapping) else None
     out: dict[str, Any] = {"contract_id": fv.get("feature_set"), "pin": dict(pin) if pin else None}
@@ -306,7 +359,8 @@ def _required_extractor(contract: ReleaseContract) -> dict[str, Any]:
         out.update(status=UNAVAILABLE, reasons=list(contract.reasons), installed=None)
         return out
     try:
-        selected = select_extractor(str(fv["feature_set"]), pin=pin, records=hooks().extractor_records)
+        records = extractor_records_for(catalog, entry, contract, install=False)
+        selected = select_extractor(str(fv["feature_set"]), pin=pin, records=records)
     except FeatureExtractorError as exc:
         out.update(status=exc.category, reasons=[exc.reason], installed=None)
         return out
@@ -315,7 +369,7 @@ def _required_extractor(contract: ReleaseContract) -> dict[str, Any]:
     return out
 
 
-def _input_requirements(contract: ReleaseContract) -> dict[str, Any]:
+def _input_requirements(contract: ReleaseContract, catalog: Any = None, entry: Any = None) -> dict[str, Any]:
     from bremen.platform.sources.xrd_session_inventory import (
         SUPPORTED_FORMATS,
         SUPPORTED_SCHEMA_VERSIONS,
@@ -329,7 +383,7 @@ def _input_requirements(contract: ReleaseContract) -> dict[str, Any]:
         "supported_container_formats": sorted(SUPPORTED_FORMATS),
         "supported_schema_versions": sorted(SUPPORTED_SCHEMA_VERSIONS),
         **contract.feature_schema(),
-        "required_extractor": _required_extractor(contract),
+        "required_extractor": _required_extractor(contract, catalog, entry),
         "real_data_execution": research.REAL_DATA_POLICY,
         "study_authorization": ("LOCAL_AUTHORIZATION_ACTIVE"
                                 if hooks().authorization_status().get("status") == "ACTIVE" else "NOT_ISSUED"),
@@ -352,7 +406,7 @@ def model_v1(catalog: ResearchCatalog, entry: Any) -> dict[str, Any]:
     summary.pop("execution_scope", None)
     summary.update({
         "release_digest": summary.get("release_digest"),
-        "input_requirements": _input_requirements(contract),
+        "input_requirements": _input_requirements(contract, catalog, entry),
         "frozen_threshold": contract.frozen_threshold(),
         "qualification": contract.qualification(),
         "preprocessing": contract.preprocessing(),
@@ -456,8 +510,9 @@ def detect_schema_v1(catalog: ResearchCatalog | None, source_id: str, model_id: 
         },
     }
     if model_id and catalog is not None:
-        contract = release_contract(catalog, catalog.entry(model_id))
-        extractor = _required_extractor(contract)
+        model_entry = catalog.entry(model_id)
+        contract = release_contract(catalog, model_entry)
+        extractor = _required_extractor(contract, catalog, model_entry)
         reasons = []
         if not inventory.supported:
             reasons.append("container_schema_unsupported")
@@ -1154,11 +1209,15 @@ def _run_research_source(catalog: ResearchCatalog, job: ResearchJob, contract: R
         return
     started = time.monotonic()
     job.progress["phase"] = "inventory"
-    prep, feature_vector, _installed = research.prepare_container_features(
-        catalog, job.model_id, source.path, authorization=authorization,
-        extractor_records=h.extractor_records, feature_vector=contract.feature_vector,
-        progress=_set_progress(job, "extraction", "measurements_processed", "measurements_total"),
-    )
+    records = extractor_records_for(catalog, catalog.entry(job.model_id), contract)
+    try:
+        prep, feature_vector, _installed = research.prepare_container_features(
+            catalog, job.model_id, source.path, authorization=authorization,
+            extractor_records=records, feature_vector=contract.feature_vector,
+            progress=_set_progress(job, "extraction", "measurements_processed", "measurements_total"),
+        )
+    finally:
+        close_extractor_records(records)
     timings = {"preparation_seconds": round(time.monotonic() - started, 3)}
     provenance = dict(prep.provenance)
     provenance["study_id"] = authorization.study_id
