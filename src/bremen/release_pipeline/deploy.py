@@ -34,6 +34,8 @@ import re
 import shutil
 import stat
 import subprocess
+import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -411,7 +413,8 @@ def _load_trust_anchor(allowed_signers: str | None) -> Path:
 
 
 def verify_owner_signature(record_bytes: bytes, signature: Path, *, issuer: str,
-                           allowed_signers: Path) -> str:
+                           allowed_signers: Path,
+                           namespace: str = AUTHORIZATION_SIGNATURE_NAMESPACE) -> str:
     """Verify an OpenSSH signature over the exact record bytes.
 
     The signing key must be listed for ``issuer`` in the owner's
@@ -428,7 +431,7 @@ def verify_owner_signature(record_bytes: bytes, signature: Path, *, issuer: str,
     try:
         proc = subprocess.run(  # fixed argv, no shell
             [keygen, "-Y", "verify", "-f", str(allowed_signers), "-I", issuer,
-             "-n", AUTHORIZATION_SIGNATURE_NAMESPACE, "-s", str(signature)],
+             "-n", namespace, "-s", str(signature)],
             input=record_bytes, capture_output=True, timeout=30, check=False,
         )
     except (OSError, subprocess.SubprocessError):
@@ -440,7 +443,8 @@ def verify_owner_signature(record_bytes: bytes, signature: Path, *, issuer: str,
 
 
 def check_authorization(path: str | None, *, model_uri: str, manifest_sha256: str,
-                        environment: str, allowed_signers: str | None = None) -> dict[str, Any]:
+                        environment: str, allowed_signers: str | None = None,
+                        policy: str | None = None, now: datetime | None = None) -> dict[str, Any]:
     """Owner deployment authorization gate (``xrd.deployment-authorization.v1``).
 
     The record must name exactly this immutable model version, this release
@@ -464,6 +468,10 @@ def check_authorization(path: str | None, *, model_uri: str, manifest_sha256: st
         record = json.loads(record_bytes)
     except (OSError, ValueError):
         raise _not_authorized("authorization record unreadable") from None
+    if isinstance(record, dict) and record.get("schema") == AUTHORIZATION_SCHEMA_V2:
+        return _check_authorization_v2(
+            file, record_bytes, record, model_uri=model_uri, manifest_sha256=manifest_sha256,
+            environment=environment, allowed_signers=allowed_signers, policy=policy, now=now)
     statement = record.get("statement") if isinstance(record, dict) else None
     checks = {
         "schema": isinstance(record, dict) and record.get("schema") == AUTHORIZATION_SCHEMA,
@@ -491,6 +499,264 @@ def check_authorization(path: str | None, *, model_uri: str, manifest_sha256: st
             "signature_namespace": AUTHORIZATION_SIGNATURE_NAMESPACE}
 
 
+# ---------------------------------------------------------------------------
+# v2: namespace-scoped standing policy (additive; v1 above is unchanged)
+# ---------------------------------------------------------------------------
+
+AUTHORIZATION_SCHEMA_V2 = "xrd.deployment-authorization.v2"
+POLICY_SCHEMA = "xrd.research-deployment-policy.v1"
+#: OpenSSH namespace of the owner-signed standing policy (``<policy>.sig``).
+POLICY_SIGNATURE_NAMESPACE = "xrd-research-deployment-policy"
+#: OpenSSH namespace of pipeline-signed v2 deploy records (``<record>.sig``).
+RECORD_SIGNATURE_NAMESPACE = "xrd-research-deploy-record"
+#: Runner-profile variable naming the current standing policy file.
+POLICY_ENV = "XRD_DEPLOY_POLICY"
+#: The only environment a policy, a v2 record or a pipeline signer may name.
+POLICY_ENVIRONMENT = "research-staging"
+POLICY_MAX_LIFETIME_SECONDS = 90 * 24 * 3600
+_POLICY_REQUIRED = frozenset({"schema", "policy_id", "issuer", "issued_at", "expires_at",
+                              "environment", "pipeline_signers", "namespaces", "conditions"})
+_POLICY_OPTIONAL = frozenset({"revoked_policy_sha256"})
+_RECORD_FIELDS = frozenset({"schema", "basis", "policy_sha256", "environment", "model_uri",
+                            "manifest_sha256", "namespace", "requested_by", "request_id",
+                            "approval", "issued_at", "signer"})
+_NAMESPACE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+_RESEARCH_MODEL = re.compile(r"research\.([a-z0-9][a-z0-9-]{0,39})\.([A-Za-z0-9._-]+)")
+_ED25519_KEY = re.compile(r"ssh-ed25519 [A-Za-z0-9+/]+={0,2}")
+_RFC3339_UTC = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z")
+
+
+def _utc(value: Any, field: str) -> datetime:
+    if not isinstance(value, str) or not _RFC3339_UTC.fullmatch(value):
+        raise _not_authorized(f"{field} is not an RFC3339 UTC timestamp")
+    try:
+        return datetime.fromisoformat(value[:-1]).replace(tzinfo=UTC)
+    except ValueError:
+        raise _not_authorized(f"{field} is not an RFC3339 UTC timestamp") from None
+
+
+def _nonempty_str(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _load_policy(policy: str | None) -> tuple[Path, bytes]:
+    if not policy:
+        raise _not_authorized(f"no standing deployment policy configured ({POLICY_ENV})")
+    file = Path(policy)
+    if not file.is_absolute() or not file.is_file():
+        raise _not_authorized("standing policy is not an absolute path to a file")
+    if not _owner_controlled(file):
+        raise _not_authorized("standing policy is not owner-controlled "
+                              "(file and parents must be root-owned, not group/world-writable)")
+    try:
+        return file, file.read_bytes()
+    except OSError:
+        raise _not_authorized("standing policy unreadable") from None
+
+
+def _validate_policy(body: Any, now: datetime) -> dict[str, Any]:
+    """Shape, environment and validity window of a signature-verified policy."""
+    keys = set(body)
+    if keys - _POLICY_REQUIRED - _POLICY_OPTIONAL:
+        raise _not_authorized("policy has unknown fields: "
+                              + ",".join(sorted(keys - _POLICY_REQUIRED - _POLICY_OPTIONAL)))
+    if _POLICY_REQUIRED - keys:
+        raise _not_authorized("policy is missing fields: " + ",".join(sorted(_POLICY_REQUIRED - keys)))
+    if body["schema"] != POLICY_SCHEMA:
+        raise _not_authorized("policy schema is not " + POLICY_SCHEMA)
+    if not _nonempty_str(body["policy_id"]):
+        raise _not_authorized("policy_id is empty")
+    if body["environment"] != POLICY_ENVIRONMENT:
+        raise _not_authorized(f"policy environment is not {POLICY_ENVIRONMENT}")
+    issued, expires = _utc(body["issued_at"], "policy issued_at"), _utc(body["expires_at"],
+                                                                         "policy expires_at")
+    if expires <= issued:
+        raise _not_authorized("policy expires_at is not after issued_at")
+    if (expires - issued).total_seconds() > POLICY_MAX_LIFETIME_SECONDS:
+        raise _not_authorized("policy lifetime exceeds 90 days")
+    if now < issued:
+        raise _not_authorized("policy is not yet valid")
+    if now >= expires:
+        raise _not_authorized("policy has expired")
+    if body["conditions"] != {"qualification": "PASS", "completeness": "PASS"}:
+        raise _not_authorized("policy conditions must be exactly qualification=PASS, completeness=PASS")
+    signers = body["pipeline_signers"]
+    if not isinstance(signers, list) or not signers:
+        raise _not_authorized("policy pipeline_signers is empty")
+    for signer in signers:
+        if not isinstance(signer, dict) or set(signer) != {"principal", "public_key"}:
+            raise _not_authorized("policy pipeline_signers entry has unknown or missing fields")
+        if not isinstance(signer["principal"], str) or not _ISSUER.fullmatch(signer["principal"]):
+            raise _not_authorized("policy pipeline_signers principal is invalid")
+        if not isinstance(signer["public_key"], str) or not _ED25519_KEY.fullmatch(signer["public_key"]):
+            raise _not_authorized("policy pipeline_signers public_key is not an ssh-ed25519 key")
+    namespaces = body["namespaces"]
+    if not isinstance(namespaces, list) or not namespaces:
+        raise _not_authorized("policy namespaces is empty")
+    seen: dict[str, dict[str, Any]] = {}
+    for entry in namespaces:
+        if not isinstance(entry, dict) or set(entry) != {"namespace", "members", "approval"}:
+            raise _not_authorized("policy namespaces entry has unknown or missing fields")
+        name = entry["namespace"]
+        if not isinstance(name, str) or not _NAMESPACE.fullmatch(name):
+            raise _not_authorized("policy namespace name is invalid")
+        if name in seen:
+            raise _not_authorized(f"policy namespace {name} is not unique")
+        members = entry["members"]
+        if not isinstance(members, list) or not members or not all(_nonempty_str(m) for m in members):
+            raise _not_authorized(f"policy namespace {name} has no valid members")
+        if entry["approval"] not in ("auto", "manual"):
+            raise _not_authorized(f"policy namespace {name} approval is not auto|manual")
+        seen[name] = entry
+    revoked = body.get("revoked_policy_sha256", [])
+    if not isinstance(revoked, list) or not all(isinstance(h, str) and _HEX64.fullmatch(h)
+                                                for h in revoked):
+        raise _not_authorized("policy revoked_policy_sha256 is not a list of sha256 digests")
+    return seen
+
+
+def _validate_record_shape(record: dict[str, Any]) -> None:
+    keys = set(record)
+    if keys - _RECORD_FIELDS:
+        raise _not_authorized("deploy record has unknown fields: "
+                              + ",".join(sorted(keys - _RECORD_FIELDS)))
+    if _RECORD_FIELDS - keys:
+        raise _not_authorized("deploy record is missing fields: "
+                              + ",".join(sorted(_RECORD_FIELDS - keys)))
+    if record["basis"] != "policy":
+        raise _not_authorized("deploy record basis is not policy")
+    for field in ("policy_sha256", "manifest_sha256", "request_id"):
+        if not isinstance(record[field], str) or not _HEX64.fullmatch(record[field]):
+            raise _not_authorized(f"deploy record {field} is not a sha256 hex digest")
+    for field in ("model_uri", "namespace", "requested_by", "environment"):
+        if not _nonempty_str(record[field]):
+            raise _not_authorized(f"deploy record {field} is empty")
+    if not isinstance(record["signer"], str) or not _ISSUER.fullmatch(record["signer"]):
+        raise _not_authorized("deploy record signer is not a valid principal")
+    _utc(record["issued_at"], "deploy record issued_at")
+    approval = record["approval"]
+    if not isinstance(approval, dict) or "mode" not in approval or set(approval) - {"mode", "approved_by"}:
+        raise _not_authorized("deploy record approval has unknown or missing fields")
+    if approval["mode"] not in ("auto", "manual"):
+        raise _not_authorized("deploy record approval mode is not auto|manual")
+
+
+def _verify_pipeline_signature(file: Path, record_bytes: bytes, record: dict[str, Any],
+                               signers: list[dict[str, str]]) -> str:
+    """Verify the record against an allowed-signers file built only from the
+    verified policy's ``pipeline_signers`` (namespace-restricted)."""
+    with tempfile.TemporaryDirectory(prefix="xrd-pipeline-signers-") as tmp:
+        allowed = Path(tmp) / "allowed_signers"
+        allowed.write_text("".join(
+            f'{s["principal"]} namespaces="{RECORD_SIGNATURE_NAMESPACE}" {s["public_key"]}\n'
+            for s in signers), encoding="utf-8")
+        signature = file.with_name(file.name + ".sig")
+        if not signature.is_file():
+            raise _not_authorized("deploy record is not signed by a pipeline signer")
+        try:
+            return verify_owner_signature(record_bytes, signature, issuer=record["signer"],
+                                          allowed_signers=allowed,
+                                          namespace=RECORD_SIGNATURE_NAMESPACE)
+        except StageBlocked:
+            raise _not_authorized("deploy record signature invalid for policy pipeline_signers "
+                                  "and record signer") from None
+
+
+def _check_authorization_v2(file: Path, record_bytes: bytes, record: dict[str, Any], *,
+                            model_uri: str, manifest_sha256: str, environment: str,
+                            allowed_signers: str | None, policy: str | None,
+                            now: datetime | None) -> dict[str, Any]:
+    """``xrd.deployment-authorization.v2`` gate: a pipeline-signed record
+    derived from the owner-signed standing policy named by the runner
+    (``XRD_DEPLOY_POLICY``).  research-staging only; every failure BLOCKS
+    with ``DEPLOYMENT_NOT_AUTHORIZED``."""
+    now = now or datetime.now(UTC)
+    if environment != POLICY_ENVIRONMENT:
+        raise _not_authorized(f"v2 authorization is restricted to {POLICY_ENVIRONMENT}")
+    # 1. record shape
+    _validate_record_shape(record)
+    # 2. owner-controlled policy, signed by its issuer under the owner anchor
+    policy_file, policy_bytes = _load_policy(policy)
+    try:
+        body = json.loads(policy_bytes)
+    except ValueError:
+        raise _not_authorized("standing policy unreadable") from None
+    if not isinstance(body, dict) or not isinstance(body.get("issuer"), str):
+        raise _not_authorized("standing policy has no issuer")
+    anchor = _load_trust_anchor(allowed_signers)
+    try:
+        policy_fingerprint = verify_owner_signature(
+            policy_bytes, policy_file.with_name(policy_file.name + ".sig"), issuer=body["issuer"],
+            allowed_signers=anchor, namespace=POLICY_SIGNATURE_NAMESPACE)
+    except StageBlocked:
+        raise _not_authorized("standing policy signature invalid for the owner anchor "
+                              "and policy issuer") from None
+    # 3. validity, lifetime, environment (and shape)
+    namespaces = _validate_policy(body, now)
+    # 4. revocation: only the current policy bytes are honoured
+    policy_sha256 = hashlib.sha256(policy_bytes).hexdigest()
+    if record["policy_sha256"] != policy_sha256:
+        raise _not_authorized("deploy record policy_sha256 does not match the current policy "
+                              "(superseded or revoked)")
+    if policy_sha256 in body.get("revoked_policy_sha256", []):
+        raise _not_authorized("current policy is listed in revoked_policy_sha256")
+    # 5. pipeline signature
+    record_fingerprint = _verify_pipeline_signature(file, record_bytes, record,
+                                                    body["pipeline_signers"])
+    # 6. environment
+    if record["environment"] != POLICY_ENVIRONMENT or record["environment"] != environment:
+        raise _not_authorized("deploy record environment is not the research-staging deploy target")
+    # 7. namespace and membership
+    name = model_uri[len("models:/"):].rsplit("/", 1)[0] if model_uri.startswith("models:/") else ""
+    parsed = _RESEARCH_MODEL.fullmatch(name)
+    if parsed is None:
+        raise _not_authorized("model name is in no research namespace (research.<ns>.<name>)")
+    if parsed.group(1) != record["namespace"]:
+        raise _not_authorized("model name is outside the record namespace")
+    scope = namespaces.get(record["namespace"])
+    if scope is None:
+        raise _not_authorized("namespace is not authorized by the policy")
+    if record["requested_by"] not in scope["members"]:
+        raise _not_authorized("requested_by is not a member of the namespace")
+    # 8. approval mode
+    approval = record["approval"]
+    if approval["mode"] != scope["approval"]:
+        raise _not_authorized("approval mode does not match the namespace policy")
+    approved_by = approval.get("approved_by")
+    if approval["mode"] == "manual" and not _nonempty_str(approved_by):
+        raise _not_authorized("manual approval has no approved_by")
+    if approval["mode"] == "auto" and approved_by is not None:
+        raise _not_authorized("automatic approval must not carry approved_by")
+    # 9. release identity
+    if record["manifest_sha256"] != manifest_sha256:
+        raise _not_authorized("deploy record manifest_sha256 does not match the release digest")
+    if record["model_uri"] != model_uri:
+        raise _not_authorized("deploy record model_uri does not match the release model")
+    return {"schema": AUTHORIZATION_SCHEMA_V2, "basis": "policy",
+            "authorization_sha256": hashlib.sha256(record_bytes).hexdigest(),
+            "environment": environment,
+            "policy_id": body["policy_id"], "policy_sha256": policy_sha256,
+            "policy_issuer": body["issuer"], "policy_signer_key_fingerprint": policy_fingerprint,
+            "policy_signature_namespace": POLICY_SIGNATURE_NAMESPACE,
+            "namespace": record["namespace"], "requested_by": record["requested_by"],
+            "request_id": record["request_id"],
+            "approval": {"mode": approval["mode"], "approved_by": approved_by},
+            "signer": record["signer"], "signer_key_fingerprint": record_fingerprint,
+            "signature_namespace": RECORD_SIGNATURE_NAMESPACE}
+
+
+def _refuse_digest_conflict(root: Path, model_id: str, version: str, manifest_sha256: str) -> None:
+    """10. A different release digest for an already-deployed model version is
+    refused (same digest stays the existing idempotent no-op)."""
+    for path in sorted((root / "receipts").glob("*.json")):
+        body = read_json(path)
+        model = body.get("model") or {}
+        if (model.get("registered_name") == model_id and str(model.get("version")) == version
+                and body.get("manifest_sha256") != manifest_sha256):
+            raise _not_authorized("a different release digest is already deployed for this "
+                                  "model version")
+
+
 def deploy_stage(ctx: RunContext, *, namespace: str = NAMESPACE,
                  authorization: str | None = None) -> dict[str, Any]:
     if namespace != NAMESPACE:
@@ -504,8 +770,12 @@ def deploy_stage(ctx: RunContext, *, namespace: str = NAMESPACE,
     # Gate first: nothing is written under the deploy root without a match.
     authz = check_authorization(authorization, model_uri=resolved["model_uri"],
                                 manifest_sha256=publish["manifest_sha256"], environment=namespace,
-                                allowed_signers=ctx.env.get(ALLOWED_SIGNERS_ENV))
+                                allowed_signers=ctx.env.get(ALLOWED_SIGNERS_ENV),
+                                policy=ctx.env.get(POLICY_ENV))
     root = _ns_root(ctx, namespace)
+    if authz.get("schema") == AUTHORIZATION_SCHEMA_V2:
+        _refuse_digest_conflict(root, resolved["registered_name"], str(resolved["version"]),
+                                publish["manifest_sha256"])
     worker = ctx.load_stage_report("worker-validate")
     ctx.release_id, ctx.manifest_sha256 = publish["release_id"], publish["manifest_sha256"]
     release = ctx.from_store_key(publish["outputs"]["release"])

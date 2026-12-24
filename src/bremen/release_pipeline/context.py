@@ -66,6 +66,9 @@ ENV_VARS = (
     # Owner trust anchor for deployment authorizations (an OpenSSH
     # allowed-signers file); set by the runner profile, never by a caller.
     "XRD_DEPLOY_ALLOWED_SIGNERS",
+    # Current owner-signed standing research deployment policy (v2 deploy
+    # records); set by the runner profile, never by a caller.
+    "XRD_DEPLOY_POLICY",
     # Bremen research catalog (s3://bucket/prefix/) mirrored by deploy,
     # rollback and research-catalog-sync; empty -> not mirrored.
     "XRD_RESEARCH_CATALOG_URI",

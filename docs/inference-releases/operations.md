@@ -89,3 +89,15 @@ References: https://packaging.python.org/en/latest/specifications/direct-url-dat
 ## Required diagnostics
 
 Record request correlation ID, model ID, release digest, image identity, lifecycle phase (PUBLISHED/VERIFIED/READY/ACTIVE), install/cache outcome, queue wait, execution time, exit/error category (including the typed worker error code), peak process-tree memory and free/used disk. Preserve existing feature telemetry semantics without logging sensitive feature values by default. S3 IAM grants runtime read access only to needed release/source prefixes; publication credentials stay outside runtime. Checksums do not make untrusted pickle safe.
+
+## Research deployment authorization v2 (standing namespace policy)
+
+The release pipeline `deploy` stage accepts two authorization record schemas, dispatched on the record's `schema` field. `xrd.deployment-authorization.v1` (an owner-signed record for one model version, signature namespace `xrd-deployment-authorization`) takes the existing path unchanged. `xrd.deployment-authorization.v2` is additive and only for `research-staging`:
+
+- The **standing policy** (`xrd.research-deployment-policy.v1`) is a JSON file named only by the runner-profile variable `XRD_DEPLOY_POLICY`; a request never names it. The file and its parent directories must be root-owned and not group/world-writable (the same rule as the `XRD_DEPLOY_ALLOWED_SIGNERS` anchor). Its signature `<policy>.sig` must verify against the owner anchor under signature namespace `xrd-research-deployment-policy` with principal = `issuer`. The anchor line for that key must allow this namespace.
+- The policy is valid only while `issued_at <= now < expires_at`. Its lifetime must not exceed 90 days, its `environment` must be `research-staging`, and unknown fields are refused. `revoked_policy_sha256` is optional; the other fields are required.
+- The **deploy record** is signed by a pipeline signer (`<record>.sig`, namespace `xrd-research-deploy-record`, principal = `signer`). It is verified only against the `pipeline_signers` (ed25519 keys) of the verified policy. Its `policy_sha256` must equal the SHA-256 of the current policy file bytes, so replacing the policy revokes every earlier one.
+- The model name must be `research.<namespace>.<name>`, where `<namespace>` is the record's namespace. That namespace must be in the policy, and `requested_by` must be one of its members. `approval.mode` must equal the namespace's `approval`: `manual` requires a non-empty `approved_by`, and `auto` must not carry one. `model_uri` and `manifest_sha256` must equal the release being deployed.
+- If the same digest is already deployed, the deploy is the existing idempotent no-op. A different digest for an already-deployed model version is refused.
+
+Every failure blocks with `DEPLOYMENT_NOT_AUTHORIZED` and a precise detail before anything is written under the deploy root. The receipt records the policy id/digest, namespace, requester, request id, approval, both signers and their key fingerprints. Bremen only verifies signatures and never signs them; pipeline signing keys belong to the release pipeline and are valid only for `research-staging`.
