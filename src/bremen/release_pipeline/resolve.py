@@ -38,6 +38,7 @@ from bremen.release_pipeline.context import (
     write_json,
 )
 from bremen.release_pipeline.errors import StageBlocked
+from bremen.release_pipeline.mlflow_credentials import mlflow_client_env
 from bremen.release_pipeline.toc import (
     TocValidationError,
     grs_canonical_sha256,
@@ -118,6 +119,7 @@ def _mlflow_read(ctx: RunContext, name: str, version: str, dest: Path) -> dict[s
         "MLFLOW_DISABLE_AGENT_HINT": "1",
         "MLFLOW_TRACKING_URI": ctx.env.get("XRD_MLFLOW_URI"),
         "NO_PROXY": "127.0.0.1,localhost",
+        **mlflow_client_env(ctx.env.get("XRD_MLFLOW_CREDENTIALS_FILE")),
     }
     try:
         completed = subprocess.run(

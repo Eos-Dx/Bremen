@@ -9,6 +9,9 @@ Environment contract (provided by the private runner; see
     XRD_EVIDENCE_ROOT    evidence root (events, stage reports, run summary)
     XRD_ONNX_PYTHON      interpreter of the pinned ONNX qualification env
     XRD_MLFLOW_PYTHON    interpreter of the pinned MLflow client env
+    XRD_MLFLOW_CREDENTIALS_FILE  (optional) owner-only MLflow credentials file
+                         for MLflow basic-auth; given only to MLflow client
+                         subprocesses (see mlflow_credentials.py)
     XRD_RUNNER_ID        identity of the private runner
     XRD_WORKFLOW_RUN_ID  (optional) workflow run id; GITHUB_RUN_ID fallback
 
@@ -62,6 +65,9 @@ ENV_VARS = (
     "XRD_EVIDENCE_ROOT",
     "XRD_ONNX_PYTHON",
     "XRD_MLFLOW_PYTHON",
+    # Optional owner-only MLflow credentials file (path, never a credential);
+    # set by the runner profile only.
+    "XRD_MLFLOW_CREDENTIALS_FILE",
     "XRD_RUNNER_ID",
     # Owner trust anchor for deployment authorizations (an OpenSSH
     # allowed-signers file); set by the runner profile, never by a caller.
