@@ -305,6 +305,15 @@ def build_stage(
             "the feature contract requires a release-bound feature extractor; "
             "no feature-library build input is declared for this model version",
         )
+    # IR-08 (optional): the raw input container reader and its private
+    # reference, bound by SHA-256 and executed by Worker validation.
+    from bremen.release_pipeline.input_reference import load_input_reader_input
+
+    input_reader = load_input_reader_input(
+        feature_library_input_dir(ctx, release_id), store=ctx.env.store,
+        feature_library=feature_library["block"] if feature_library is not None else None,
+        feature_set=resolved["output_contract"]["feature_set"],
+    )
     # The plugin wheel's Requires-Dist stays the release's runtime pins; the
     # extractor's own pins only join the resolved main-environment closure.
     env_requirements = list(requirements)
@@ -464,6 +473,8 @@ def build_stage(
             **feature_library["block"],
             "requirements": feature_library["requirements"],
         }
+    if input_reader is not None:
+        build_record["input_reader"] = dict(input_reader)
     write_json(prov / "build.json", build_record)
 
     # --- manifest ----------------------------------------------------
@@ -529,6 +540,8 @@ def build_stage(
     }
     if feature_library is not None:
         manifest["feature_library"] = dict(feature_library["block"])
+    if input_reader is not None:
+        manifest["input_reader"] = dict(input_reader)
     try:
         validate_release_manifest(manifest)
     except InferenceReleaseContractError as exc:
@@ -561,6 +574,8 @@ def build_stage(
     }
     if feature_library is not None:
         summary["feature_library"] = dict(feature_library["block"])
+    if input_reader is not None:
+        summary["input_reader"] = dict(input_reader)
     write_json(work / "BUILD_SUMMARY.json", summary)
     return {
         "release_id": rid,

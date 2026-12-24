@@ -39,6 +39,7 @@ __all__ = [
     "ReleaseEntrypoint",
     "ReleaseFeatureLibrary",
     "ReleaseFileRef",
+    "ReleaseInputReader",
     "ReleaseModelIdentity",
     "ReleaseScientificMetadata",
     "validate_release_manifest",
@@ -70,7 +71,9 @@ _REQUIRED_TOP_LEVEL_FIELDS = (
 #: ``feature_library`` (IR-07) is additive and optional: a manifest built
 #: before IR-07 has no such block and remains valid; a manifest that declares
 #: one must satisfy ``_validate_feature_library`` below.
-_ALLOWED_TOP_LEVEL_FIELDS = frozenset(_REQUIRED_TOP_LEVEL_FIELDS) | {"feature_library"}
+#: ``input_reader`` (IR-08) is additive and optional too; it requires
+#: ``feature_library`` and must satisfy ``_validate_input_reader``.
+_ALLOWED_TOP_LEVEL_FIELDS = frozenset(_REQUIRED_TOP_LEVEL_FIELDS) | {"feature_library", "input_reader"}
 
 _VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 _WHEEL_FILENAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.whl$")
@@ -164,6 +167,27 @@ class ReleaseFeatureLibrary:
 
 
 @dataclass(frozen=True)
+class ReleaseInputReader:
+    """``input_reader`` block (IR-08, optional/additive): the raw input
+    container the release accepts and the reference that qualifies the full
+    container -> reader -> release-bound extractor path.
+
+    The container reader (``adapter``) is Bremen platform code; frame
+    decoding and geometry live in the release-bound ``feature_library``.
+    The reference fixture is private qualification evidence: it is never
+    bundled in the release, only bound by SHA-256 (fixture and expected
+    outputs), and executed by the pipeline's Worker validation stage.
+    """
+
+    container_format: str
+    schema_version: str
+    adapter: str
+    adapter_version: str
+    reference_fixture_sha256: str
+    reference_expected_sha256: str
+
+
+@dataclass(frozen=True)
 class ReleaseBuild:
     """``build`` block: source repository and full commit, build identity
     and provenance reference.
@@ -190,6 +214,7 @@ class InferenceReleaseManifest:
     golden_tests: tuple[ReleaseFileRef, ...]
     build: ReleaseBuild
     feature_library: ReleaseFeatureLibrary | None = None
+    input_reader: ReleaseInputReader | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -518,6 +543,40 @@ def _validate_feature_library(
     )
 
 
+INPUT_READER_FIELDS = (
+    "container_format", "schema_version", "adapter", "adapter_version",
+    "reference_fixture_sha256", "reference_expected_sha256",
+)
+_SCHEMA_VERSION_PATTERN = re.compile(r"^[0-9]+(\.[0-9]+){0,2}$")
+
+
+def _validate_input_reader(data: Any) -> ReleaseInputReader:
+    body = _require_dict(data, field_name="input_reader")
+    extra = set(body) - set(INPUT_READER_FIELDS)
+    if extra:
+        raise InferenceReleaseContractError(f"input_reader has unsupported fields: {sorted(extra)}")
+    missing = [f for f in INPUT_READER_FIELDS if f not in body]
+    if missing:
+        raise InferenceReleaseContractError(f"input_reader is missing fields: {missing}")
+    container_format = _require_identity(body["container_format"], field_name="input_reader.container_format")
+    schema_version = body["schema_version"]
+    if not isinstance(schema_version, str) or not _SCHEMA_VERSION_PATTERN.match(schema_version):
+        raise InferenceReleaseContractError(
+            f"input_reader.schema_version must be a dotted numeric string: {schema_version!r}")
+    adapter = _require_identity(body["adapter"], field_name="input_reader.adapter")
+    adapter_version = _require_identity(body["adapter_version"], field_name="input_reader.adapter_version")
+    return ReleaseInputReader(
+        container_format=container_format,
+        schema_version=schema_version,
+        adapter=adapter,
+        adapter_version=adapter_version,
+        reference_fixture_sha256=_require_sha256(
+            body["reference_fixture_sha256"], field_name="input_reader.reference_fixture_sha256"),
+        reference_expected_sha256=_require_sha256(
+            body["reference_expected_sha256"], field_name="input_reader.reference_expected_sha256"),
+    )
+
+
 def _validate_build(data: Any) -> ReleaseBuild:
     body = _require_dict(data, field_name="build")
     allowed = {"source_repository", "commit", "build_id", "provenance_reference"}
@@ -584,6 +643,12 @@ def validate_release_manifest(data: Mapping[str, Any]) -> InferenceReleaseManife
     feature_library: ReleaseFeatureLibrary | None = None
     if "feature_library" in data:
         feature_library = _validate_feature_library(data["feature_library"], files=files)
+    input_reader: ReleaseInputReader | None = None
+    if "input_reader" in data:
+        if feature_library is None:
+            raise InferenceReleaseContractError(
+                "input_reader requires feature_library (the release-bound extractor it qualifies)")
+        input_reader = _validate_input_reader(data["input_reader"])
 
     return InferenceReleaseManifest(
         schema_version=schema_version,
@@ -597,4 +662,5 @@ def validate_release_manifest(data: Mapping[str, Any]) -> InferenceReleaseManife
         golden_tests=golden_tests,
         build=build,
         feature_library=feature_library,
+        input_reader=input_reader,
     )

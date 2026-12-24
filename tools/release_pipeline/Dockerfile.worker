@@ -2,8 +2,10 @@
 #
 # Model-agnostic: contains only the Bremen source at the pipeline commit
 # (Harness side: ReleaseCache + SubprocessRuntime + the generic in-container
-# driver bremen.release_pipeline.l6_driver).  No model bytes and no third-party
-# Python packages are baked in: each release's Worker environment is created
+# driver bremen.release_pipeline.l6_driver).  No model bytes are baked in, and
+# the only third-party packages are the hash-locked generic Harness
+# dependencies in worker-requirements.lock (h5py for the H5 inventory reader).
+# Each release's Worker environment is created
 # at run time by ReleaseCache from the release's own hash-locked offline
 # wheelhouse.  The base image (pinned by digest, linux/amd64) is also the
 # release build target probed by the build stage (compatibility block and
@@ -19,6 +21,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PIP_NO_INPUT=1 \
 
 WORKDIR /app
 COPY src/ /app/src/
+
+# Offline, hash-verified (wheels staged from the private prefetched wheelhouse
+# by the worker-validate stage; the build has no network).
+COPY tools/release_pipeline/worker-requirements.lock /app/worker-requirements.lock
+RUN --mount=type=bind,source=worker-wheels,target=/tmp/worker-wheels \
+    python -m pip install --no-index --no-deps --require-hashes --no-cache-dir \
+        --find-links /tmp/worker-wheels -r /app/worker-requirements.lock
 
 RUN useradd --system --no-create-home --shell /sbin/nologin bremen
 USER bremen
