@@ -19,6 +19,11 @@ on:
 permissions:
   contents: read
 
+# deploy-verify smoke-tests the deployed release in the same local, network-less
+# Worker container as worker-validate (runner capability, allowlisted per file).
+env:
+  XRD_RUNNER_CAPABILITIES: worker-docker-local
+
 jobs:
   deploy:
     runs-on: [self-hosted, xrd-private]
