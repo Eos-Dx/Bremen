@@ -312,6 +312,16 @@ def main() -> int:
     raw["installed_artifact_sha256"] = sha_file(installed_release / runtime_cfg["artifact"]["relative_path"])
     raw["worker_env"] = venv_report(python)
     raw["warm_reinstall"] = try_install(cache, entry)
+    manifest_doc = json.loads((STORE / release_id / "manifest.json").read_text())
+    if mode == "validate" and params.get("input_reader") and "input_reader" in manifest_doc:
+        # IR-08: full container -> reader -> release-env extractor path on this runtime.
+        from bremen.release_pipeline.input_reference import run_reference
+
+        try:
+            raw["input_reader"] = run_reference(cache.install(entry), IN / "extra" / "input_reference",
+                                                runtime_cfg["feature_vector"], manifest_doc["input_reader"])
+        except Exception as exc:  # noqa: BLE001 - recorded; the stage fails closed
+            raw["input_reader"] = {"error": f"{type(exc).__name__}: {str(exc)[:300]}"}
     fixtures = installed_release / "golden_tests" / "fixtures"
 
     runtime = SubprocessRuntime(entry=entry, release_cache=cache, timeout_seconds=300)
