@@ -32,6 +32,7 @@ REASON_CODES = frozenset({
     # A01 model input
     "INPUT_URI_INVALID",
     "MLFLOW_UNREACHABLE",
+    "MLFLOW_CREDENTIALS_INVALID",
     "MLFLOW_VERSION_NOT_FOUND",
     "MLFLOW_VERSION_NOT_READY",
     # A02 artifact

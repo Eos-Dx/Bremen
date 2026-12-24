@@ -33,6 +33,7 @@ from bremen.release_pipeline.context import (
     write_json,
 )
 from bremen.release_pipeline.errors import StageBlocked, StageFailed
+from bremen.release_pipeline.mlflow_credentials import mlflow_client_env
 
 __all__ = ["loading_path", "onnx_stage", "qualify_stage", "run_standalone"]
 
@@ -82,6 +83,8 @@ def run_standalone(
     }
     if ctx.env.get("XRD_MLFLOW_URI"):
         env["MLFLOW_TRACKING_URI"] = ctx.env.get("XRD_MLFLOW_URI")
+    if python_var == "XRD_MLFLOW_PYTHON":  # MLflow client harnesses only
+        env.update(mlflow_client_env(ctx.env.get("XRD_MLFLOW_CREDENTIALS_FILE")))
     try:
         done = subprocess.run(
             [ctx.env.get(python_var), "-I", str(STANDALONE / script), *args],
