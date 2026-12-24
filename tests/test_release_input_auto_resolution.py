@@ -14,24 +14,32 @@ FEATURE_SET = "XF.EXAMPLE.CONTRACT@1"
 WHEEL = "example_features-1.0.0-py3-none-any.whl"
 
 
-def _register(store, *, wheel_bytes=b"wheel", declared_sha=None, contract=FEATURE_SET, input_reader=True):
-    entry = registry_dir(store, FEATURE_SET)
-    entry.mkdir(parents=True)
-    (entry / WHEEL).write_bytes(wheel_bytes)
+def _register(store, *, wheel_bytes=b"wheel", declared_sha=None, contract=FEATURE_SET, input_reader=True,
+              entry_version=1):
+    files = {WHEEL: wheel_bytes}
     spec = {"schema_version": "bremen.release-feature-library-input.v1", "distribution": "example-features",
             "version": "1.0.0", "contract": contract, "wheel_filename": WHEEL,
             "wheel_sha256": declared_sha or hashlib.sha256(wheel_bytes).hexdigest(), "requirements": []}
-    (entry / "feature_library.json").write_text(json.dumps(spec))
+    files["feature_library.json"] = json.dumps(spec).encode()
     if input_reader:
-        (entry / "input_reader.json").write_text(json.dumps({"schema_version_input": "xrd.input-reader-input.v1"}))
+        files["input_reader.json"] = json.dumps({"schema_version_input": "xrd.input-reader-input.v1"}).encode()
+    entry_doc = json.dumps({"schema": "xrd.extractor-registry-entry.v1", "feature_contract": contract,
+                            "entry_version": entry_version,
+                            "files": {n: hashlib.sha256(b).hexdigest() for n, b in files.items()}}).encode()
+    entry = registry_dir(store, FEATURE_SET) / hashlib.sha256(entry_doc).hexdigest()
+    entry.mkdir(parents=True)
+    (entry / "ENTRY.json").write_bytes(entry_doc)
+    for name, data in files.items():
+        (entry / name).write_bytes(data)
     return entry
 
 
 def test_registry_entry_is_staged_and_verified(tmp_path):
     store, release = tmp_path / "store", tmp_path / "store" / "feature_libraries" / "rel-v1"
-    _register(store)
+    entry = _register(store)
     out = resolve_release_inputs(store, release, FEATURE_SET)
     assert out["source"] == "extractor_registry"
+    assert out["entry_version"] == 1 and out["entry_sha256"] == entry.name
     assert sorted(out["files"]) == sorted(["feature_library.json", WHEEL, "input_reader.json"])
     assert (release / WHEEL).read_bytes() == b"wheel"
     assert out["files"][WHEEL] == hashlib.sha256(b"wheel").hexdigest()
@@ -77,3 +85,38 @@ def test_missing_wheel_blocks(tmp_path):
     (entry / WHEEL).unlink()
     with pytest.raises(StageBlocked):
         resolve_release_inputs(store, tmp_path / "rel", FEATURE_SET)
+
+
+def test_second_entry_under_same_contract_blocks_silent_replacement(tmp_path):
+    store = tmp_path / "store"
+    _register(store)
+    _register(store, wheel_bytes=b"replacement wheel", entry_version=2)
+    with pytest.raises(StageBlocked) as exc:
+        resolve_release_inputs(store, tmp_path / "rel", FEATURE_SET)
+    assert exc.value.reason_code == "EXTRACTOR_REGISTRY_AMBIGUOUS"
+
+
+@pytest.mark.parametrize("tamper", [
+    lambda e: (e / WHEEL).write_bytes(b"swapped"),                       # file replaced in place
+    lambda e: (e / "extra.whl").write_bytes(b"x"),                       # unlisted file added
+    lambda e: (e / "ENTRY.json").write_text((e / "ENTRY.json").read_text().replace('"entry_version": 1', '"entry_version": 9')),
+])
+def test_modified_entry_blocks(tmp_path, tamper):
+    store = tmp_path / "store"
+    tamper(_register(store))
+    with pytest.raises(StageBlocked):
+        resolve_release_inputs(store, tmp_path / "rel", FEATURE_SET)
+
+
+def test_every_stage_reason_code_is_registered():
+    """A raised code outside REASON_CODES degrades to INTERNAL_ERROR; keep the vocabulary complete."""
+    import re
+    from pathlib import Path
+
+    from bremen.release_pipeline.errors import REASON_CODES
+
+    root = Path(__file__).resolve().parents[1] / "src" / "bremen" / "release_pipeline"
+    used = set()
+    for path in root.rglob("*.py"):
+        used |= set(re.findall(r'Stage(?:Blocked|Failed)\(\s*"([A-Z0-9_]+)"', path.read_text()))
+    assert used - REASON_CODES == set()
