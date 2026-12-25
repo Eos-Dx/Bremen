@@ -91,13 +91,17 @@ def s3(monkeypatch, tmp_path):
 def _deploy(pipeline, key="B"):  # noqa: F811
     ctx = _published(pipeline, key)
     assert cli.run_stage(ctx, "deploy", partial(deploy.deploy_stage, ctx, authorization=_authz(ctx))) == 0
+    assert ctx.load_stage_report("deploy")["results"]["research_catalog"] == {"status": "awaiting_verification"}
+    # the mirror deploy_verify_stage performs once the deployment is verified
+    root = ctx.env.deploy_root / deploy.NAMESPACE
+    ctx.research_sync = deploy._sync_research(ctx, json.loads((root / "catalog.json").read_text()))
     return ctx
 
 
 def test_deploy_mirrors_into_the_research_catalog_and_bremen_discovers_it(pipeline, s3, monkeypatch):  # noqa: F811
     monkeypatch.setenv("XRD_RESEARCH_CATALOG_URI", URI)
     ctx = _deploy(pipeline)
-    report = ctx.load_stage_report("deploy")["results"]["research_catalog"]
+    report = ctx.research_sync
     assert report["status"] == "synced"
     model_id = ctx.load_stage_report("deploy")["results"]["catalog_models"][0][0]
     pointer_key = f"{PREFIX}{model_id}/manifest.json"
@@ -133,7 +137,7 @@ def test_deploy_mirrors_into_the_research_catalog_and_bremen_discovers_it(pipeli
 def test_not_configured_is_a_no_op(pipeline, s3, monkeypatch):  # noqa: F811
     monkeypatch.delenv("XRD_RESEARCH_CATALOG_URI", raising=False)
     ctx = _deploy(pipeline)
-    assert ctx.load_stage_report("deploy")["results"]["research_catalog"] == {"status": "not_configured"}
+    assert ctx.research_sync == {"status": "not_configured"}
     assert s3.objects == {}
 
 
@@ -215,7 +219,7 @@ def test_deploy_job_without_scoped_credentials_defers_and_never_uses_default_cha
 
     monkeypatch.setattr(boto3.session, "Session", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no session")))
     ctx = _deploy(pipeline)
-    report = ctx.load_stage_report("deploy")["results"]["research_catalog"]
+    report = ctx.research_sync
     assert report["status"] == "deferred" and s3.objects == {}
     with pytest.raises(StageBlocked) as exc:
         deploy.research_catalog_sync_stage(ctx)
@@ -340,3 +344,41 @@ def test_builder_default_layout_is_unchanged(tmp_path):
     for bad in ("/abs/", "no-slash", "a/../b/", "a//b/"):
         with pytest.raises(ValueError):
             _file_ref(role="r", relative_path="x", release_id="m-v1", path=f, key_prefix=bad)
+
+
+def test_deploy_stage_never_mirrors_before_verification(pipeline, s3, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("XRD_RESEARCH_CATALOG_URI", URI)
+    ctx = _published(pipeline, "B")
+    assert cli.run_stage(ctx, "deploy", partial(deploy.deploy_stage, ctx, authorization=_authz(ctx))) == 0
+    assert ctx.load_stage_report("deploy")["results"]["research_catalog"] == {"status": "awaiting_verification"}
+    assert s3.objects == {} and s3.puts == []
+
+
+def test_catalog_manifest_key_is_manifest_bound(pipeline, s3, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("XRD_RESEARCH_CATALOG_URI", URI)
+    ctx = _deploy(pipeline)
+    root = ctx.env.deploy_root / deploy.NAMESPACE
+    [model] = json.loads((root / "catalog.json").read_text())["models"]
+    release = ctx.from_store_key(ctx.load_stage_report("publish")["outputs"]["release"])
+    manifest = json.loads((release / "manifest.json").read_text())
+    key = model["runtime_release"]["manifest_key"]
+    assert key == manifest["files"][0]["s3_key"].rsplit("releases/", 1)[0] + f"releases/{manifest['release_id']}/manifest.json"
+    assert key.startswith(PREFIX)  # new layout: inside the research-catalog scope
+
+
+def test_failed_verification_reverts_the_pointer(pipeline, s3, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("XRD_RESEARCH_CATALOG_URI", URI)
+    ctx = _published(pipeline, "B")
+    assert cli.run_stage(ctx, "deploy", partial(deploy.deploy_stage, ctx, authorization=_authz(ctx))) == 0
+    failing = {"checks": {"installation_ready": False}, "attribution": {}, "discovery": {}, "install_seconds": None,
+               "golden": {"total": 0}, "raw": {}}
+    monkeypatch.setattr(deploy, "_smoke", lambda *a, **k: failing)
+    assert cli.run_stage(ctx, "deploy-verify", partial(deploy.deploy_verify_stage, ctx), force=True) != 0
+    report = ctx.load_stage_report("deploy-verify", require_success=False)
+    assert report["reason_code"] == "DEPLOY_VERIFY_FAILED"
+    assert report["results"]["pointer_reverted"] == "ROLLBACK_TO_NONE"
+    root = ctx.env.deploy_root / deploy.NAMESPACE
+    assert json.loads((root / "catalog.json").read_text())["models"] == []  # nothing discoverable
+    assert s3.objects == {}  # never mirrored
+    entries = [json.loads(x) for x in next(root.glob("*.jsonl")).read_text().splitlines()]
+    assert [e["action"] for e in entries] == ["ATTRIBUTE", "ROLLBACK"]  # history kept, append-only

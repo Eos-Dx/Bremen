@@ -53,6 +53,7 @@ from bremen.release_pipeline.context import (
     write_json,
 )
 from bremen.release_pipeline.errors import StageBlocked, StageFailed
+from bremen.release_pipeline.l6_driver import ReleaseLayoutError, release_layout
 
 __all__ = [
     "NAMESPACE",
@@ -158,13 +159,35 @@ def _attribution_record(receipt: dict[str, Any], *, executable: bool = True) -> 
 
 def rebuild_catalog(ctx: RunContext, root: Path) -> dict[str, Any]:
     """Discovery view derived only from the journals and receipts (written)."""
-    catalog = derive_catalog(root)
+    catalog = derive_catalog(root, store=ctx.env.store)
     write_json(root / "catalog.json", catalog)
     return catalog
 
 
-def derive_catalog(root: Path) -> dict[str, Any]:
-    """Discovery view derived only from the journals and receipts (not written)."""
+def release_manifest_key(store: Path | None, manifest_sha256: str, release_id: str) -> str:
+    """The manifest's object key in the exact layout its own manifest binds (fail closed).
+
+    Every manifest-bound object key is ``<prefix>releases/<release_id>/<path>`` with one shared prefix
+    (``""`` for legacy releases, the research-catalog prefix for new ones); the manifest itself lives
+    beside them. Without a store the legacy root layout is assumed (pre-layout callers only).
+    """
+    if store is None:
+        return f"releases/{release_id}/manifest.json"
+    path = Path(store) / "releases" / manifest_sha256 / release_id / "manifest.json"
+    try:
+        manifest_bytes = path.read_bytes()
+        if hashlib.sha256(manifest_bytes).hexdigest() != manifest_sha256:
+            raise StageFailed("RELEASE_LAYOUT_INVALID", "published manifest does not match its digest")
+        prefix = release_layout(json.loads(manifest_bytes), release_id)
+    except (OSError, ValueError, ReleaseLayoutError) as exc:
+        if isinstance(exc, StageFailed):
+            raise
+        raise StageFailed("RELEASE_LAYOUT_INVALID", str(exc)[:200]) from None
+    return f"{prefix}releases/{release_id}/manifest.json"
+
+
+def derive_catalog(root: Path, store: Path | None = None) -> dict[str, Any]:
+    """Discovery view derived only from the journals, receipts and published manifests (not written)."""
     from bremen.platform.models.discovery import _validate_runtime_release_extension
 
     models = []
@@ -178,7 +201,7 @@ def derive_catalog(root: Path) -> dict[str, Any]:
         reference = {
             "schema_version": "bremen.inference-release.v1",
             "release_id": active["release_id"],
-            "manifest_key": f"releases/{active['release_id']}/manifest.json",
+            "manifest_key": release_manifest_key(store, active["release_manifest_sha256"], active["release_id"]),
             "manifest_sha256": active["release_manifest_sha256"],
         }
         _validate_runtime_release_extension(reference)
@@ -218,7 +241,7 @@ def research_catalog_sync_stage(ctx: RunContext, *, namespace: str = NAMESPACE,
     root = ctx.env.deploy_root / namespace
     if not (root / "catalog.json").is_file():
         raise StageBlocked("RESEARCH_STAGING_EMPTY", "no research-staging catalog")
-    derived = derive_catalog(root)
+    derived = derive_catalog(root, store=ctx.env.store)
     on_disk = read_json(root / "catalog.json")
     if derived["models"] != on_disk.get("models"):
         raise StageFailed("RESEARCH_STAGING_CATALOG_STALE", "catalog.json differs from journals")
@@ -774,6 +797,7 @@ def deploy_stage(ctx: RunContext, *, namespace: str = NAMESPACE,
                                 manifest_sha256=publish["manifest_sha256"], environment=namespace,
                                 allowed_signers=ctx.env.get(ALLOWED_SIGNERS_ENV),
                                 policy=ctx.env.get(POLICY_ENV))
+    _check_research_catalog_uri(ctx)  # fail before anything is written, as before
     root = _ns_root(ctx, namespace)
     if authz.get("schema") == AUTHORIZATION_SCHEMA_V2:
         _refuse_digest_conflict(root, resolved["registered_name"], str(resolved["version"]),
@@ -862,10 +886,53 @@ def deploy_stage(ctx: RunContext, *, namespace: str = NAMESPACE,
         },
     }
     if not all(checks.values()):
+        payload["results"]["pointer_reverted"] = _revert_unverified(ctx, root, receipt)
         raise StageFailed("DEPLOY_VERIFY_FAILED",
                           ",".join(k for k, v in checks.items() if not v), payload=payload)
-    payload["results"]["research_catalog"] = _sync_research(ctx, catalog)
+    # The research catalog is mirrored only after deploy-verify succeeds (deploy_verify_stage).
+    payload["results"]["research_catalog"] = {"status": "awaiting_verification"}
     return payload
+
+
+def _check_research_catalog_uri(ctx: RunContext) -> None:
+    from bremen.release_pipeline.research_catalog import _bucket_prefix
+
+    uri = ctx.env.get("XRD_RESEARCH_CATALOG_URI")
+    if uri:
+        _bucket_prefix(uri)
+
+
+def _revert_unverified(ctx: RunContext, root: Path, receipt: dict[str, Any]) -> str | None:
+    """A release whose deployment failed verification must not stay the model's catalog pointer.
+
+    Appends (never rewrites) a journal transition back to the receipt's previous release, or to no
+    executable release, and regenerates the catalog. Returns the action, or None if the pointer is
+    not on this release."""
+    model_id = receipt["model"]["registered_name"]
+    journal = _journal(root, model_id)
+    _verify_chain(journal)
+    active = journal.active()
+    if not active or not active.get("executable") or active["release_manifest_sha256"] != receipt["manifest_sha256"]:
+        return None
+    previous = receipt.get("previous_receipt_sha256")
+    target = read_json(root / "receipts" / f"{previous}.json") if previous and (
+        root / "receipts" / f"{previous}.json").is_file() else None
+    seq = None
+    if target is not None:
+        seq = next((e["seq"] for e in reversed(journal.entries())
+                    if e["attribution"].get("executable")
+                    and e["attribution"].get("release_manifest_sha256") == target["manifest_sha256"]), None)
+    if seq is not None:
+        journal.rollback(seq, release_dir=str(_published_dir(ctx, target)),
+                         reason=f"deployment verification failed {ctx.run_id}")
+        action = "ROLLBACK_TO_PREVIOUS"
+    else:
+        journal.deactivate(_attribution_record(receipt, executable=False),
+                           reason=f"deployment verification failed {ctx.run_id}")
+        action = "ROLLBACK_TO_NONE"
+    _verify_chain(journal)
+    rebuild_catalog(ctx, root)
+    return action
 
 
 def deploy_verify_stage(ctx: RunContext, *, namespace: str = NAMESPACE) -> dict[str, Any]:
@@ -883,9 +950,13 @@ def deploy_verify_stage(ctx: RunContext, *, namespace: str = NAMESPACE) -> dict[
     receipt = read_json(root / "receipts" / f"{deploy['results']['receipt_sha256']}.json")
     if _receipt_sha(receipt) != receipt["receipt_sha256"]:
         raise StageFailed("JOURNAL_CORRUPT", "receipt hash")
-    smoke = _smoke(ctx, root, receipt, image=worker["results"]["image"]["image_id"],
-                   platform=worker["results"]["image"]["platform"],
-                   workdir=ctx.stage_dir("deploy-verify") / "smoke")
+    try:
+        smoke = _smoke(ctx, root, receipt, image=worker["results"]["image"]["image_id"],
+                       platform=worker["results"]["image"]["platform"],
+                       workdir=ctx.stage_dir("deploy-verify") / "smoke")
+    except Exception:
+        _revert_unverified(ctx, root, receipt)  # verification did not complete: never leave it active
+        raise
     write_json(ctx.stage_dir("deploy-verify") / "DEPLOY_SMOKE.json", smoke["raw"])
     payload = {
         "outputs": {"smoke": ctx.store_key(ctx.stage_dir("deploy-verify") / "DEPLOY_SMOKE.json")},
@@ -896,8 +967,11 @@ def deploy_verify_stage(ctx: RunContext, *, namespace: str = NAMESPACE) -> dict[
         "counts": {"golden": smoke["golden"]},
     }
     if not all(smoke["checks"].values()):
+        payload["results"]["pointer_reverted"] = _revert_unverified(ctx, root, receipt)
         raise StageFailed("DEPLOY_VERIFY_FAILED",
                           ",".join(k for k, v in smoke["checks"].items() if not v), payload=payload)
+    # verified: only now may the namespace be mirrored into the research catalog
+    payload["results"]["research_catalog"] = _sync_research(ctx, read_json(root / "catalog.json"))
     return payload
 
 
