@@ -950,6 +950,9 @@ def deploy_verify_stage(ctx: RunContext, *, namespace: str = NAMESPACE) -> dict[
     receipt = read_json(root / "receipts" / f"{deploy['results']['receipt_sha256']}.json")
     if _receipt_sha(receipt) != receipt["receipt_sha256"]:
         raise StageFailed("JOURNAL_CORRUPT", "receipt hash")
+    # Verify the catalog view as the journals, receipts and manifests define it now (a repeated
+    # verification after a skipped, already-succeeded deploy must not reuse a stale catalog file).
+    rebuild_catalog(ctx, root)
     try:
         smoke = _smoke(ctx, root, receipt, image=worker["results"]["image"]["image_id"],
                        platform=worker["results"]["image"]["platform"],

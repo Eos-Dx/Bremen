@@ -382,3 +382,25 @@ def test_failed_verification_reverts_the_pointer(pipeline, s3, monkeypatch):  # 
     assert s3.objects == {}  # never mirrored
     entries = [json.loads(x) for x in next(root.glob("*.jsonl")).read_text().splitlines()]
     assert [e["action"] for e in entries] == ["ATTRIBUTE", "ROLLBACK"]  # history kept, append-only
+
+
+def test_verification_uses_a_freshly_derived_catalog(pipeline, s3, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("XRD_RESEARCH_CATALOG_URI", URI)
+    ctx = _published(pipeline, "B")
+    assert cli.run_stage(ctx, "deploy", partial(deploy.deploy_stage, ctx, authorization=_authz(ctx))) == 0
+    root = ctx.env.deploy_root / deploy.NAMESPACE
+    good = json.loads((root / "catalog.json").read_text())
+    stale = json.loads(json.dumps(good))
+    stale["models"][0]["runtime_release"]["manifest_key"] = "releases/stale/manifest.json"
+    (root / "catalog.json").write_text(json.dumps(stale))
+    seen = {}
+
+    def smoke(ctx_, root_, receipt, **k):
+        seen["key"] = json.loads((root_ / "catalog.json").read_text())["models"][0]["runtime_release"]["manifest_key"]
+        return {"checks": {"ok": True}, "attribution": {}, "discovery": {}, "install_seconds": 1.0,
+                "golden": {"total": 1}, "raw": {}}
+
+    monkeypatch.setattr(deploy, "_smoke", smoke)
+    assert cli.run_stage(ctx, "deploy-verify", partial(deploy.deploy_verify_stage, ctx), force=True) == 0
+    assert seen["key"] == good["models"][0]["runtime_release"]["manifest_key"]
+    assert ctx.load_stage_report("deploy-verify")["results"]["research_catalog"]["status"] == "synced"
