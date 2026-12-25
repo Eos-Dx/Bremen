@@ -44,3 +44,29 @@ def test_layout_is_read_from_the_manifest_and_served_exactly(tmp_path, monkeypat
 def test_inconsistent_layouts_fail_closed(bad):
     with pytest.raises(d.ReleaseLayoutError):
         d.release_layout(bad, RID)
+
+
+def test_deploy_catalog_key_keeps_the_legacy_root_layout(tmp_path):
+    import hashlib as _h
+    import json
+
+    from bremen.release_pipeline import deploy as _deploy
+
+    rid = "m-v1"
+    manifest = {"release_id": rid, "files": [{"relative_path": "a.bin", "s3_key": f"releases/{rid}/a.bin"}]}
+    data = json.dumps(manifest).encode()
+    digest = _h.sha256(data).hexdigest()
+    (tmp_path / "releases" / digest / rid).mkdir(parents=True)
+    (tmp_path / "releases" / digest / rid / "manifest.json").write_bytes(data)
+    assert _deploy.release_manifest_key(tmp_path, digest, rid) == f"releases/{rid}/manifest.json"
+    manifest["files"][0]["s3_key"] = f"p/q/releases/{rid}/a.bin"
+    data = json.dumps(manifest).encode()
+    digest = _h.sha256(data).hexdigest()
+    (tmp_path / "releases" / digest / rid).mkdir(parents=True)
+    (tmp_path / "releases" / digest / rid / "manifest.json").write_bytes(data)
+    assert _deploy.release_manifest_key(tmp_path, digest, rid) == f"p/q/releases/{rid}/manifest.json"
+    import pytest as _pytest
+
+    from bremen.release_pipeline.errors import StageFailed as _SF
+    with _pytest.raises(_SF):
+        _deploy.release_manifest_key(tmp_path, "0" * 64, rid)  # missing / digest mismatch fails closed
