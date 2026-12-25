@@ -54,7 +54,10 @@ from bremen.platform.models.release_cache import (
 from bremen.platform.runtime.subprocess_runtime import SubprocessRuntime
 
 BUCKET = "bremen-local-release-store"
-CATALOG_URI = f"s3://{BUCKET}/releases/"
+# Object-key prefix of the release under test, read from its own manifest by ``release_layout``:
+# "" for the legacy bucket-root ``releases/<release_id>/`` layout, or the research-catalog prefix
+# (``<prefix>releases/<release_id>/``). Set once in ``main`` before any cache is made.
+KEY_PREFIX = ""
 IN = Path("/in")
 STORE = IN / "store"
 CACHE_ROOT = Path("/releasecache")
@@ -78,19 +81,50 @@ class _Body:
         return self._stream.read(size)
 
 
+class ReleaseLayoutError(ValueError):
+    pass
+
+
+def release_layout(manifest: dict[str, Any], release_id: str) -> str:
+    """The key prefix every manifest-bound object of ``release_id`` uses (fail closed).
+
+    Each file's ``s3_key`` must equal exactly ``<prefix>releases/<release_id>/<relative_path>``
+    with one prefix shared by all files; the prefix is "" (legacy) or a safe ``a/b/`` path.
+    """
+    prefixes = set()
+    for ref in manifest.get("files", ()):
+        key, rel = ref.get("s3_key"), ref.get("relative_path")
+        tail = f"releases/{release_id}/{rel}"
+        if not isinstance(key, str) or not isinstance(rel, str) or not key.endswith(tail):
+            raise ReleaseLayoutError("object key does not match its manifest path")
+        prefixes.add(key[: len(key) - len(tail)])
+    if len(prefixes) != 1:
+        raise ReleaseLayoutError("manifest objects do not share one key prefix")
+    prefix = prefixes.pop()
+    parts = prefix.split("/")
+    if prefix and (not prefix.endswith("/") or any(p in ("", ".", "..") for p in parts[:-1])):
+        raise ReleaseLayoutError("unsafe key prefix")
+    return prefix
+
+
+def catalog_uri() -> str:
+    return f"s3://{BUCKET}/{KEY_PREFIX}releases/"
+
+
 class LocalObjectStore:
-    """Read-only object store: ``releases/<release_id>/<path>`` -> ``<root>/...``."""
+    """Read-only object store: ``<KEY_PREFIX>releases/<release_id>/<path>`` -> ``<root>/<release_id>/<path>``."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
 
     def get_object(self, Bucket: str, Key: str) -> dict[str, Any]:
-        if Bucket != BUCKET or not Key.startswith("releases/"):
+        lead = f"{KEY_PREFIX}releases/"
+        if Bucket != BUCKET or not Key.startswith(lead):
             raise KeyError("no such object")
-        parts = Key.split("/")
+        parts = Key[len(lead):].split("/")
         if any(p in ("", ".", "..") for p in parts):
             raise KeyError("no such object")
-        path = self.root.joinpath(*parts[1:])
+        path = self.root.joinpath(*parts)
         if not path.is_file():
             raise KeyError("no such object")
         return {"Body": _Body(path.read_bytes())}
@@ -106,7 +140,7 @@ class CatalogEntry:
         self._reference = {
             "schema_version": "bremen.inference-release.v1",
             "release_id": release_id,
-            "manifest_key": f"releases/{release_id}/manifest.json",
+            "manifest_key": f"{KEY_PREFIX}releases/{release_id}/manifest.json",
             "manifest_sha256": manifest_sha256,
         }
 
@@ -115,7 +149,7 @@ class CatalogEntry:
 
 
 def make_cache(store_root: Path, cache_root: Path) -> ReleaseCache:
-    return ReleaseCache(root=str(cache_root), catalog_uri=CATALOG_URI,
+    return ReleaseCache(root=str(cache_root), catalog_uri=catalog_uri(),
                         s3_client=LocalObjectStore(store_root),
                         python_executable=sys.executable)
 
@@ -286,6 +320,20 @@ def main() -> int:
     else:
         digest = sha_file(STORE / release_id / "manifest.json")
     raw["release_manifest_sha256"] = digest
+    global KEY_PREFIX
+    try:
+        KEY_PREFIX = release_layout(json.loads((STORE / release_id / "manifest.json").read_text()), release_id)
+    except (ReleaseLayoutError, ValueError, OSError) as exc:
+        raw["install"] = {"installed": False, "category": "release_layout_invalid", "detail": str(exc)[:200]}
+        OUT.write_text(json.dumps(raw, indent=2, sort_keys=True))
+        return 0
+    if mode == "deploy-smoke" and reference.get("manifest_key") not in (
+            None, f"{KEY_PREFIX}releases/{release_id}/manifest.json"):
+        raw["install"] = {"installed": False, "category": "release_layout_invalid",
+                          "detail": "catalog manifest_key does not match the release layout"}
+        OUT.write_text(json.dumps(raw, indent=2, sort_keys=True))
+        return 0
+    raw["release_key_layout"] = "research-catalog-prefix" if KEY_PREFIX else "legacy-root"
     runtime_cfg = json.loads((STORE / release_id / "configs" / "runtime.json").read_text())
     pins = runtime_cfg["feature_vector"]
     thr = pins["threshold"]
