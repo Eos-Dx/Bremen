@@ -1133,6 +1133,7 @@ function rShowResearchPanel(on){
 }
 function researchDeactivate(){
   var sel=document.getElementById('cr-research-select');if(sel)sel.value='';
+  researchLoadFixtures(null);
   research.active=false;research.model=null;research.detail=null;research.source=null;research.compat=null;research.jobId=null;
   rShowResearchPanel(false);rRestorePipeline();resetEventPanel();renderDecisionPlaceholder();
   selectedSource=null;var ss=document.getElementById('cr-source-status');if(ss){ss.textContent='No source selected';ss.className='cr-source-status'}
@@ -1173,6 +1174,7 @@ function onResearchModelSelect(sel){
       info.innerHTML=rows.map(function(r){return '<div class="cr-field-row"><div class="cr-field-label">'+rEsc(r[0])+'</div><div class="cr-field-value" title="'+rEsc(r[1])+'">'+rEsc(r[1])+'</div></div>'}).join('');
     }
     if(((d.scoring||{}).status)==='HELD')rBlocked('rstage-release','HELD',((d.scoring||{}).hold||{}).code);
+    researchLoadFixtures(d);
   });
   loadContainerCatalog();loadJobHistory();
 }
@@ -1226,11 +1228,28 @@ function researchLoadHostedSources(v1code){
     researchUpdateReadiness();
   }).catch(function(){if(list){list.innerHTML='<li class="cr-empty">Hosted Patients List unavailable.</li>'}});
 }
+// Engineering test inputs: the selected release's own synthetic golden fixtures, listed apart from
+// the Patients List and run as the Research API's existing engineering_check job.
+function researchLoadFixtures(d){
+  var card=document.getElementById('cr-eng-card');var list=document.getElementById('cr-eng-list');if(!card||!list)return;
+  var fx=d?((d.engineering_checks||{}).fixtures||[]):[];
+  card.hidden=!fx.length;
+  list.innerHTML=fx.map(function(f){
+    var sel=research.source&&research.source.kind==='fixture'&&research.source.id===f.fixture_id;
+    return '<li class="cr-container-item'+(sel?' selected':'')+'" data-source-id="'+rEsc(f.fixture_id)+'" data-source-kind="fixture" data-sname="Engineering test '+rEsc(f.fixture_id)+'" tabindex="0" role="button" aria-current="'+(sel?'true':'false')+'"><span class="cr-container-name">'+rEsc(f.fixture_id)+'</span><span class="cr-container-meta">synthetic release fixture \u00B7 ENGINEERING CHECK ONLY</span></li>';
+  }).join('');
+  list.querySelectorAll('.cr-container-item').forEach(function(item){
+    var pick=function(){researchSelectSource(item)};
+    item.addEventListener('click',pick);
+    item.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();pick()}});
+  });
+}
 function researchSelectSource(item){
   document.querySelectorAll('.cr-container-item').forEach(function(i){i.classList.remove('selected');i.setAttribute('aria-current','false')});
   item.classList.add('selected');item.setAttribute('aria-current','true');
   var sid=item.getAttribute('data-source-id');
-  research.source={id:sid,name:item.getAttribute('data-sname'),kind:item.getAttribute('data-source-kind')==='hosted'?'hosted':'research'};research.compat=null;
+  var kind=item.getAttribute('data-source-kind');
+  research.source={id:sid,name:item.getAttribute('data-sname'),kind:kind==='hosted'?'hosted':kind==='fixture'?'fixture':'research'};research.compat=null;
   var ss=document.getElementById('cr-source-status');if(ss){ss.textContent='Research source: '+research.source.name;ss.className='cr-source-status'}
   rStage('rstage-source','completed','Selected: '+research.source.name);
   researchCheckCompatibility();
@@ -1239,6 +1258,11 @@ function researchCheckCompatibility(){
   if(!research.source||!research.model)return;
   rStage('rstage-compat','active');research.compat=null;researchUpdateReadiness();
   var sid=research.source.id;
+  if(research.source.kind==='fixture'){
+    research.compat='COMPATIBLE';
+    rStage('rstage-compat','completed','ENGINEERING CHECK ONLY \u00B7 synthetic fixture '+sid+' from the verified release (the Research API re-checks it)');
+    setState('ready_to_submit');researchUpdateReadiness();return;
+  }
   var curl=research.source.kind==='hosted'?RH+'/sources/'+encodeURIComponent(sid)+'/compatibility?model_id='+encodeURIComponent(research.model)
     :RV1+'/sources/'+encodeURIComponent(sid)+'/schema?model_id='+encodeURIComponent(research.model);
   rJson(curl).then(function(x){
@@ -1264,7 +1288,9 @@ function researchRequestRun(){
   var btn=document.getElementById('cr-analyze-research-btn');if(!btn||btn.disabled)return;
   var c=document.getElementById('cr-research-confirm');if(!c)return;
   var t=document.getElementById('cr-research-confirm-text');
-  if(t)t.textContent='Score every unit in '+((research.source&&research.source.name)||'the selected container')+' with '+(research.model||'the research model')+'?';
+  if(t)t.textContent=(research.source&&research.source.kind==='fixture')
+    ?'Run engineering test '+research.source.id+' (synthetic release fixture, not patient data) with '+(research.model||'the research model')+'?'
+    :'Score every unit in '+((research.source&&research.source.name)||'the selected container')+' with '+(research.model||'the research model')+'?';
   c.hidden=false;
 }
 function researchCancelRun(){var c=document.getElementById('cr-research-confirm');if(c)c.hidden=true;research.confirmed=false}
@@ -1281,7 +1307,9 @@ function researchStart(){
   // Full-container research run (no unit selection): the explicit Analyze click on one
   // authorized source is the confirmation; the server enforces every gate.
   var hosted=research.source.kind==='hosted';
-  var body={request_id:rRequestId(),model_id:research.model,source:{kind:hosted?'hosted_h5_source':'research_source',source_id:research.source.id}};
+  var src=research.source.kind==='fixture'?{kind:'engineering_check',fixture_id:research.source.id}
+    :{kind:hosted?'hosted_h5_source':'research_source',source_id:research.source.id};
+  var body={request_id:rRequestId(),model_id:research.model,source:src};
   rJson(hosted?RH+'/jobs':RV1+'/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(x){
     if(x.s!==202&&x.s!==200){rBlocked('rstage-accepted',x.d.error||String(x.s));researchUpdateReadiness();return}
     research.jobId=x.d.job_id;rStage('rstage-accepted','completed','Job '+String(x.d.job_id||'').substring(0,12));
@@ -1341,8 +1369,20 @@ function researchRenderJob(d,httpStatus){
     var label=r.registered_class_label?String(r.registered_class_label):'class label not declared by release';
     html+='<tr><td>'+rEsc(r.analysis_unit_id)+'</td><td>'+rEsc(r.status)+'</td><td><span class="cr-research-score">'+rEsc(rPct(sc))+'</span><br><span class="cr-research-detail">'+rEsc(sc===null||sc===undefined?'\u2014':sc)+'</span></td><td>'+rEsc(rPct(thr))+'<br><span class="cr-research-detail">'+rEsc(thr===null||thr===undefined?'\u2014':thr)+'</span></td><td>'+rEsc(margin===null?'\u2014':(margin>=0?'+':'')+margin.toFixed(4))+'</td><td>'+rEsc(cls)+'<br><span class="cr-research-detail">'+rEsc(label)+'</span></td><td>'+rEsc(rel.manifest_digest||('none ('+(rel.attribution||'unattributed')+')'))+'</td><td>'+rEsc((r.reasons||[]).join(', '))+'</td></tr>';
   });
-  html+='</table>'+footer+'<div class="cr-research-detail">Model '+rEsc(d.model_id)+' \u00B7 v'+rEsc((d.model||{}).model_version)+' \u00B7 release '+rEsc((d.model||{}).release_id)+' \u00B7 data use '+rEsc(d.data_use_class)+'</div>';
+  html+='</table>'+rEngineeringNote(d)+footer+'<div class="cr-research-detail">Model '+rEsc(d.model_id)+' \u00B7 v'+rEsc((d.model||{}).model_version)+' \u00B7 release '+rEsc((d.model||{}).release_id)+' \u00B7 data use '+rEsc(d.data_use_class)+'</div>';
   rCard(html,false);setState('completed');researchUpdateReadiness();loadJobHistory();
+}
+function rEngineeringNote(d){
+  if(d.input_label!=='ENGINEERING_CHECK_ONLY')return '';
+  var out='<div class="cr-research-block"><b>ENGINEERING TEST</b> \u2014 synthetic release fixture, not patient data, excluded from ranking. Not a scientific or clinical result.';
+  var ref=(d.provenance||{}).golden_reference;var rs=d.results||[];
+  if(ref&&ref.expected&&rs.length===1){
+    var r=rs[0],e=ref.expected,ok;
+    if(e.status==='ok'){ok=r.status==='EVALUATED'&&Math.abs((r.research_score||0)-e.probability)<=1e-9&&r.predicted_class===e.prediction}
+    else{ok=r.status==='UNAVAILABLE'&&(r.reasons||[]).indexOf(e.safe_reason)>=0}
+    out+='<div class="cr-research-detail">'+(ok?'Matches':'Differs from')+' golden reference '+rEsc(ref.case_id)+' (engineering check).</div>';
+  }
+  return out+'</div>';
 }
 function researchRuns(){try{var s=_getSessionStorage();return s?JSON.parse(s.getItem(RESEARCH_HISTORY_KEY)||'[]'):[]}catch(e){return []}}
 function researchRemember(entry){
@@ -1456,6 +1496,12 @@ def build_control_room_page(
         <div style="margin-top:var(--sp-8)">
           <button class="btn-small" onclick="loadContainerCatalog()" style="width:100%">Refresh Patients</button>
         </div>
+      </div>
+
+      <div class="cr-card" id="cr-eng-card" hidden>
+        <div class="cr-card-title">Engineering test inputs (synthetic)</div>
+        <div class="cr-research-note">Synthetic release fixtures &middot; ENGINEERING CHECK ONLY &middot; not patient data &middot; excluded from ranking. Separate from the Patients List.</div>
+        <ul class="cr-container-list" id="cr-eng-list" role="list" aria-label="Synthetic engineering test inputs"></ul>
       </div>
 
       <button class="btn-primary" id="cr-analyze-btn" onclick="startAnalysis()" disabled aria-label="Start analysis">Analyze</button>
