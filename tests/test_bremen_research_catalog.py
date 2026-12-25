@@ -126,6 +126,90 @@ def test_new_publications_appear_after_refresh_without_code_change():
     assert {e.model_id for e in catalog.registry().available_entries} == {MODEL_ID, "research-model-b"}
 
 
+class _CountingS3:
+    """Wraps the fake client, counting listings and object downloads."""
+
+    def __init__(self, inner):
+        self._inner = inner
+        self.listings = 0
+        self.gets = 0
+        self.fail_listing = False
+
+    def get_paginator(self, name):
+        if self.fail_listing:
+            raise RuntimeError("listing unavailable")
+        self.listings += 1
+        return self._inner.get_paginator(name)
+
+    def get_object(self, **kw):
+        self.gets += 1
+        return self._inner.get_object(**kw)
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+def _change_checked_catalog(objects, now):
+    client = _CountingS3(_make_s3_client(objects))
+    catalog = research.ResearchCatalog(RESEARCH_URI, refresh_seconds=300, check_seconds=15,
+                                       s3_client=client, clock=lambda: now[0])
+    return catalog, client
+
+
+def test_change_check_discovers_a_new_publication_within_the_check_interval():
+    objects, *_ = _objects()
+    now = [0.0]
+    catalog, _ = _change_checked_catalog(objects, now)
+    assert len(catalog.registry().available_entries) == 1
+    second = _discovery_manifest(b"y", model_id="research-model-b", release_id="research-model-b-v1")
+    objects[f"{RESEARCH_PREFIX}research-model-b/manifest.json"] = json.dumps(second).encode()
+    now[0] = 10.0
+    assert len(catalog.registry().available_entries) == 1  # within the check interval
+    now[0] = 16.0
+    assert {e.model_id for e in catalog.registry().available_entries} == {MODEL_ID, "research-model-b"}
+
+
+def test_change_check_detects_a_withdrawn_publication():
+    objects, *_ = _objects()
+    now = [0.0]
+    catalog, _ = _change_checked_catalog(objects, now)
+    assert len(catalog.registry().available_entries) == 1
+    del objects[f"{RESEARCH_PREFIX}{MODEL_ID}/manifest.json"]
+    now[0] = 16.0
+    assert catalog.registry().available_entries == ()
+
+
+def test_unchanged_catalog_is_only_listed_never_rediscovered():
+    objects, *_ = _objects()
+    now = [0.0]
+    catalog, client = _change_checked_catalog(objects, now)
+    first = catalog.registry()
+    gets_after_discovery = client.gets
+    for t in (16.0, 32.0, 48.0, 64.0):
+        now[0] = t
+        assert catalog.registry() is first
+    assert client.gets == gets_after_discovery  # no object downloads
+    assert client.listings >= 4
+
+
+def test_failed_change_check_keeps_the_current_catalog():
+    objects, *_ = _objects()
+    now = [0.0]
+    catalog, client = _change_checked_catalog(objects, now)
+    first = catalog.registry()
+    client.fail_listing = True
+    now[0] = 16.0
+    assert catalog.registry() is first
+
+
+def test_check_interval_configuration():
+    assert research._check_seconds({}) == research.DEFAULT_CHECK_SECONDS == 15
+    assert research._check_seconds({research.ENV_RESEARCH_CHECK_SECONDS: "1"}) == research.MIN_CHECK_SECONDS
+    assert research._check_seconds({research.ENV_RESEARCH_CHECK_SECONDS: "0"}) is None
+    assert research._check_seconds({research.ENV_RESEARCH_CHECK_SECONDS: "x"}) == 15
+    assert research._refresh_seconds({}) == research.DEFAULT_REFRESH_SECONDS == 300
+
+
 @pytest.mark.parametrize("uri,expected", [
     ("s3://research-bucket/models/production/", "research_catalog_overlaps_production"),
     ("s3://research-bucket/models/production/research/", "research_catalog_overlaps_production"),
