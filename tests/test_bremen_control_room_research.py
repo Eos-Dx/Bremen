@@ -146,3 +146,22 @@ def test_hosted_patients_list_and_additive_hosted_research_path():
     for code in ("hosted_source_unavailable", "hosted_h5_storage_not_configured", "hosted_source_too_large",
                  "hosted_source_read_failed", "no_hosted_containers"):
         assert f"{code}:'" in js
+
+
+def test_synthetic_engineering_inputs_are_separate_and_use_the_existing_engineering_check_job():
+    page, js = _page(), _js()
+    # A separate, clearly labelled card; never mixed into the Patients List.
+    assert 'id="cr-eng-card"' in page and 'id="cr-eng-list"' in page
+    assert "ENGINEERING CHECK ONLY" in page and "not patient data" in page
+    loader = js[js.index("function researchLoadFixtures("):js.index("function researchSelectSource(")]
+    assert "cr-eng-list" in loader and "cr-container-list" not in loader
+    assert "engineering_checks" in loader  # the selected release's own fixtures only
+    # Submitted through the same Analyze Research path and Research API v1 job endpoint.
+    start = js[js.index("function researchStart(){"):js.index("function researchPoll(")]
+    assert "kind:'engineering_check',fixture_id:research.source.id" in start
+    assert "RV1+'/jobs'" in start and "/demo/api/jobs" not in start
+    confirm = js[js.index("function researchRequestRun("):js.index("function researchCancelRun(")]
+    assert "not patient data" in confirm
+    # The result is identified as an engineering test, with the golden comparison.
+    note = js[js.index("function rEngineeringNote("):js.index("function researchRuns(")]
+    assert "ENGINEERING TEST" in note and "golden reference" in note
