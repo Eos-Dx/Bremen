@@ -326,38 +326,47 @@ class ReleaseCache:
         self._check_identity(manifest_document, reference, entry)
         self._check_compatibility(manifest_document)
 
-        declared = self._admit(manifest_document)
-        self.evict(protected_digests=tuple(protected_digests) + (digest,))
-        self._require_capacity(digest, declared)
-
-        with self._install_lock(digest):
+        # One install at a time across every process sharing this cache volume:
+        # admission, eviction, capacity checks and the install itself are serialized,
+        # so concurrent preparers neither duplicate work nor race for capacity.
+        with self._cache_lock():
             ready = self.read_ready(digest)
-            if ready is not None:
+            if ready is not None:  # installed by another process while we waited
                 installed = self._installed(reference, ready)
                 obs.cache_outcome("raced_hit")
                 return installed
+            declared = self._admit(manifest_document)
+            self.evict(protected_digests=tuple(protected_digests) + (digest,))
+            self._require_capacity(digest, declared)
 
-            staging = os.path.join(self.root, f"{STAGING_PREFIX}{digest}-{uuid.uuid4().hex[:8]}")
-            final_dir = os.path.join(self.root, digest)
-            # A directory without a valid READY marker is never executable;
-            # remove leftover partial work before installing at its final path.
-            if os.path.isdir(final_dir):
-                shutil.rmtree(final_dir, ignore_errors=True)
-            os.makedirs(staging, mode=0o700)
-            try:
-                self._download_release(manifest_document, manifest_bytes, staging)
-                self._install_environments(manifest_document, staging, final_dir)
-                self._smoke(
-                    manifest_document, manifest_bytes, final_dir, reference.model_id,
-                )
-                self._require_installed_fits(staging)
-                marker = self._ready_marker(reference, manifest_document)
-                _write_atomic_json(os.path.join(final_dir, READY_MARKER), marker)
-            except BaseException:
+            with self._install_lock(digest):
+                ready = self.read_ready(digest)
+                if ready is not None:
+                    installed = self._installed(reference, ready)
+                    obs.cache_outcome("raced_hit")
+                    return installed
+
+                staging = os.path.join(self.root, f"{STAGING_PREFIX}{digest}-{uuid.uuid4().hex[:8]}")
+                final_dir = os.path.join(self.root, digest)
+                # A directory without a valid READY marker is never executable;
+                # remove leftover partial work before installing at its final path.
+                if os.path.isdir(final_dir):
+                    shutil.rmtree(final_dir, ignore_errors=True)
+                os.makedirs(staging, mode=0o700)
+                try:
+                    self._download_release(manifest_document, manifest_bytes, staging)
+                    self._install_environments(manifest_document, staging, final_dir)
+                    self._smoke(
+                        manifest_document, manifest_bytes, final_dir, reference.model_id,
+                    )
+                    self._require_installed_fits(staging)
+                    marker = self._ready_marker(reference, manifest_document)
+                    _write_atomic_json(os.path.join(final_dir, READY_MARKER), marker)
+                except BaseException:
+                    shutil.rmtree(staging, ignore_errors=True)
+                    shutil.rmtree(final_dir, ignore_errors=True)
+                    raise
                 shutil.rmtree(staging, ignore_errors=True)
-                shutil.rmtree(final_dir, ignore_errors=True)
-                raise
-            shutil.rmtree(staging, ignore_errors=True)
 
         ready = self.read_ready(digest)
         if ready is None:  # pragma: no cover - defensive
@@ -1015,6 +1024,12 @@ class ReleaseCache:
             main_python=str(marker["main_python"]),
             manifest=manifest,
         )
+
+    @contextlib.contextmanager
+    def _cache_lock(self):
+        """Exclusive, cross-process (flock) lock for the whole cache volume."""
+        with self._install_lock("cache"):
+            yield
 
     @contextlib.contextmanager
     def _install_lock(self, digest: str):

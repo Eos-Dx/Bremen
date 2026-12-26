@@ -1554,3 +1554,42 @@ def test_installed_size_checked_before_ready(tmp_path, monkeypatch):
     assert excinfo.value.category == "insufficient_cache_budget"
     assert cache.read_ready(cache.resolve(entry).digest) is None
     assert not os.path.exists(os.path.join(cache.root, cache.resolve(entry).digest))
+
+
+def test_cache_lock_serializes_installers_sharing_a_volume(tmp_path):
+    """Two caches on one root (two Bremen processes) never hold the cache-wide lock together."""
+    first = make_cache(tmp_path, FakeS3({}))
+    second = make_cache(tmp_path, FakeS3({}))
+    order, entered = [], threading.Event()
+
+    def hold():
+        with first._cache_lock():
+            entered.set()
+            time.sleep(0.2)
+            order.append("first-done")
+
+    t = threading.Thread(target=hold)
+    t.start()
+    entered.wait(2)
+    with second._cache_lock():
+        order.append("second-in")
+    t.join()
+    assert order == ["first-done", "second-in"]
+
+
+def test_waiting_installer_reuses_release_installed_meanwhile(tmp_path):
+    s3, manifest_bytes, document = serve_release()
+    cache = make_cache(tmp_path, s3)
+    entry = make_entry(document, manifest_bytes)
+    digest = cache.resolve(entry).digest
+    calls = []
+    real = cache.read_ready
+
+    def read_ready(d):
+        calls.append(d)
+        return {"stub": True} if len(calls) >= 2 else real(d)  # READY appears while waiting for the lock
+
+    cache.read_ready = read_ready
+    cache._installed = lambda reference, ready: ("reused", reference.digest)
+    cache._download_release = lambda *a, **k: pytest.fail("must not download again")
+    assert cache.install(entry) == ("reused", digest)
