@@ -13,6 +13,7 @@ import os
 
 from bremen.platform.models.discovery import discover_models
 from bremen.platform.models.release_cache import ReleaseCache, record_catalog_releases
+from bremen.platform.models.research import get_research_catalog
 
 
 def main():
@@ -22,12 +23,15 @@ def main():
     if not production.entries:
         raise RuntimeError('empty_release_catalog')
     record_catalog_releases('production', production.entries)
-    research_uri = os.environ.get('BREMEN_RESEARCH_CATALOG_URI', '').strip()
-    if research_uri:
-        research = discover_models(research_uri, require_runtime_release=True)
-        if research.catalog_status != 'available':
+    research_catalog = get_research_catalog()
+    if research_catalog is not None:
+        # The app's own research discovery (workflow allowlist, runtime-release requirement);
+        # it records the listed research releases for eviction protection.
+        research = research_catalog.registry(force=True)
+        if research.catalog_status == 'discovery_failed':
             raise RuntimeError('research_catalog_unavailable')  # cannot know which releases to protect
-        record_catalog_releases('research', research.entries)
+        # Rejected or unavailable research packages are not served, so hold nothing to protect
+        # and never block production deployment.
     cache = ReleaseCache()
     reused, installed = [], []
     for entry in production.entries:
