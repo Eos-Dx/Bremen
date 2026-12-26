@@ -1232,6 +1232,43 @@ def test_protected_release_not_evicted(tmp_path):
     assert os.path.exists(os.path.join(cache.root, old))
 
 
+class _ListedEntry:
+    def __init__(self, digest):
+        self._digest = digest
+
+    def get_runtime_release(self):
+        return {"manifest_sha256": self._digest}
+
+
+def test_catalog_listed_release_never_evicted(tmp_path, monkeypatch):
+    """A research install must not evict a release the production catalog still lists
+    (2026-12-26: the oldest production release was evicted and the deploy golden gate,
+    which refuses cold releases, then blocked every new image)."""
+    from bremen.platform.models import release_cache as rc
+
+    monkeypatch.setattr(rc, "_CATALOG_RELEASES", {})
+    cache = make_cache(tmp_path, FakeS3({}), max_cache_bytes=10 * 1024)
+    production, research_old = "1" * 64, "2" * 64
+    _fake_entry(cache, production, size=8192)
+    _fake_entry(cache, research_old, size=8192)
+    os.utime(Path(cache.root, production, READY_MARKER), (1, 1))  # least recently used
+    rc.record_catalog_releases("production", [_ListedEntry(production), object()])
+
+    assert cache.evict() == [research_old]  # the unlisted release goes, the listed one stays
+    assert os.path.exists(os.path.join(cache.root, production))
+
+
+def test_catalog_protection_replaced_on_rediscovery(tmp_path, monkeypatch):
+    from bremen.platform.models import release_cache as rc
+
+    monkeypatch.setattr(rc, "_CATALOG_RELEASES", {})
+    withdrawn, current = "3" * 64, "4" * 64
+    rc.record_catalog_releases("research", [_ListedEntry(withdrawn)])
+    rc.record_catalog_releases("research", [_ListedEntry(current)])
+    rc.record_catalog_releases("production", [_ListedEntry("not-a-digest")])
+    assert rc.catalog_protected_digests() == frozenset({current})
+
+
 def test_partial_entries_never_evicted_or_used(tmp_path):
     cache = make_cache(tmp_path, FakeS3({}), max_cache_bytes=1)
     partial = "e" * 64

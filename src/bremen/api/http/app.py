@@ -17,6 +17,8 @@ async def lifespan(app: FastAPI):
         from bremen.platform.models.discovery import discover_models
         from bremen.platform.models.registry import ModelRegistry
         discovery_result = discover_models(catalog_uri)
+        from bremen.platform.models.release_cache import record_catalog_releases
+        record_catalog_releases("production", discovery_result.entries)
         initialize_registry(ModelRegistry(
             entries=tuple(discovery_result.entries),
             unavailable_entries=tuple(discovery_result.unavailable_entries),

@@ -41,6 +41,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import tempfile
 import time
 import uuid
@@ -56,6 +57,8 @@ from bremen.platform.observability import lifecycle as obs
 
 __all__ = [
     "DEFAULT_MAX_CACHE_BYTES",
+    "catalog_protected_digests",
+    "record_catalog_releases",
     "GOLDEN_PROBABILITY_ABS_TOLERANCE",
     "InstalledRelease",
     "ReleaseCache",
@@ -84,6 +87,32 @@ SMOKE_TIMEOUT_SECONDS = 600
 GOLDEN_PROBABILITY_ABS_TOLERANCE = 1e-12
 
 _DIGEST_PATTERN = re.compile(r"^[a-f0-9]{64}$")
+
+# Releases each loaded catalog currently lists, by catalog name ("production",
+# "research").  Eviction never removes them: a release a catalog still serves
+# must stay installed, or the deployment golden gate (which refuses cold
+# releases) blocks every later image.  Process-local; replaced on each discovery.
+_CATALOG_RELEASES: dict[str, frozenset[str]] = {}
+_CATALOG_RELEASES_LOCK = threading.Lock()
+
+
+def record_catalog_releases(catalog: str, entries: Any) -> frozenset[str]:
+    """Remember the release digests ``catalog`` lists now, protecting them from eviction."""
+    digests = set()
+    for entry in entries or ():
+        raw = entry.get_runtime_release() if hasattr(entry, "get_runtime_release") else None
+        digest = raw.get("manifest_sha256") if isinstance(raw, Mapping) else None
+        if isinstance(digest, str) and _DIGEST_PATTERN.match(digest):
+            digests.add(digest)
+    frozen = frozenset(digests)
+    with _CATALOG_RELEASES_LOCK:
+        _CATALOG_RELEASES[catalog] = frozen
+    return frozen
+
+
+def catalog_protected_digests() -> frozenset[str]:
+    with _CATALOG_RELEASES_LOCK:
+        return frozenset().union(*_CATALOG_RELEASES.values())
 _AUX_REF_PATTERN = re.compile(r"^@aux/([A-Za-z0-9][A-Za-z0-9._-]{0,63})$")
 
 # Environment configuration (simple, explicit, no new config layer).
@@ -423,10 +452,12 @@ class ReleaseCache:
 
         Only entries with a valid READY marker are considered, oldest READY
         access time first.  Protected digests, the digest being installed and
-        anything without a READY marker (in-progress work) are never removed.
+        anything without a READY marker (in-progress work) are never removed,
+        and neither is any release a loaded catalog still lists
+        (``record_catalog_releases``).
         """
         self._cleanup_staging()
-        protected = set(protected_digests)
+        protected = set(protected_digests) | catalog_protected_digests()
         entries: list[tuple[float, str, int]] = []
         total = 0
         if not os.path.isdir(self.root):
