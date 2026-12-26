@@ -32,6 +32,7 @@ REASONS = frozenset({
     "candidate kernel memory limit mismatch", "candidate kernel CPU limit mismatch",
     "candidate cgroup budget mismatch", "candidate catalog incomplete", "candidate catalog regressed",
     "candidate catalog changed", "golden catalog snapshot mismatch", "candidate degraded after golden smoke",
+    "release cache preparation report missing", "candidate degraded after cache preparation",
     "candidate readiness timeout", "old requests and executor drain timeout",
     "Nginx cutover validation timeout", "restored proxy identity timeout",
     "legacy maintenance readiness timeout", "legacy rollback readiness timeout",
@@ -56,14 +57,14 @@ REASONS = frozenset({
     "DEPLOYED", "ROLLBACK_OK", "ROLLBACK_FAILED", "FINALIZE_FAILED",
 })
 STAGES = frozenset({
-    "AWS CLI", "ECR login", "immutable image pull", "candidate create", "release golden smoke",
+    "AWS CLI", "ECR login", "immutable image pull", "candidate create", "release cache preparation", "release golden smoke",
     "proxied health", "proxied identity check", "legacy maintenance probe", "nginx effective config",
     "nginx config test", "nginx reload", "restorecon", "inspect", "docker", "port check",
     "kernel memory limit", "kernel CPU limit", "candidate existence", "stop unadmitted candidate",
     "retire old container", "enable committed restart policy", "analytics filesystem",
 })
 EVENTS = frozenset({
-    "APPROVAL_RESOLVED", "PREFLIGHT_START", "PREFLIGHT_OK", "PREPARED", "LEGACY_MAINTENANCE",
+    "APPROVAL_RESOLVED", "PREFLIGHT_START", "PREFLIGHT_OK", "PREPARED", "CACHE_PREPARE_START", "CACHE_PREPARED", "LEGACY_MAINTENANCE",
     "DRAIN_START", "DRAIN_OK", "PULL_START", "PULL_OK", "RESOURCE_OK", "CANDIDATE_START",
     "CANDIDATE_READY", "GOLDEN_START", "QUALIFIED", "SWITCH_START", "COMMITTED", "FINALIZE_START",
     "DEPLOYED", "ROLLBACK_START", "ROLLBACK_OK", "ROLLBACK_FAILED", "FINALIZE_FAILED",
@@ -79,6 +80,8 @@ def safe_reason(detail: str) -> str:
         return detail
     match = re.fullmatch(r"(.+): (exit [0-9]{1,3}|unavailable or timed out)", detail)
     if match and match.group(1) in STAGES:
+        return detail
+    if re.fullmatch(r"reused [0-9]{1,3}, installed [0-9]{1,3}", detail):
         return detail
     if re.fullmatch(r"active bremen-cd-(8080|8081)-[0-9a-f]{12}-[0-9a-f]{6} on (8080|8081); previous retained stopped", detail):
         return detail

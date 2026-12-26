@@ -368,3 +368,13 @@ class NginxReloadTests(unittest.TestCase):
         with patch.object(c.time, "sleep"):
             c.wait_legacy_probe(check, "rollback readiness")
         self.assertEqual(check.call_count, 2)
+
+
+def test_cache_preparation_runs_before_golden_smoke_through_the_installer():
+    from pathlib import Path
+    here = Path(__file__).resolve().parents[1]
+    controller = (here / "controller.py").read_text()
+    assert controller.index("'prepare.py'") < controller.index("'golden.py'")
+    prepare = (here / "prepare.py").read_text()
+    assert "cache.install(entry)" in prepare and "READY_MARKER" not in prepare and "_write_atomic_json" not in prepare
+    assert "prepare.py" in (here / "install-host.sh").read_text()

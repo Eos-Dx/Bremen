@@ -1537,3 +1537,20 @@ def test_golden_tolerance_is_narrow_and_documented():
     )
 
     assert GOLDEN_PROBABILITY_ABS_TOLERANCE == 1e-12
+
+
+def test_installed_size_checked_before_ready(tmp_path, monkeypatch):
+    """Actual installed bytes over the cap fail the install before READY; nothing is left behind."""
+    s3, manifest_bytes, document = serve_release()
+    cache = make_cache(tmp_path, s3, max_cache_bytes=64 * 1024**2)
+    monkeypatch.setattr(cache, "_require_capacity", lambda digest, declared: None)
+    monkeypatch.setattr("bremen.platform.models.release_cache._tree_size", lambda path: 65 * 1024**2)
+    monkeypatch.setattr(cache, "_download_release", lambda *a, **k: None)
+    monkeypatch.setattr(cache, "_install_environments", lambda m, staging, final_dir: os.makedirs(final_dir))
+    monkeypatch.setattr(cache, "_smoke", lambda *a, **k: None)
+    entry = make_entry(document, manifest_bytes)
+    with pytest.raises(ReleaseCacheError) as excinfo:
+        cache.install(entry)
+    assert excinfo.value.category == "insufficient_cache_budget"
+    assert cache.read_ready(cache.resolve(entry).digest) is None
+    assert not os.path.exists(os.path.join(cache.root, cache.resolve(entry).digest))

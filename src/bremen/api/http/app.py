@@ -29,6 +29,8 @@ async def lifespan(app: FastAPI):
             unavailable_count=discovery_result.unavailable_count,
             last_discovery_at=discovery_result.last_discovery_at,
         ))
+        from bremen.platform.models.release_reconciler import start_release_reconciler
+        start_release_reconciler()  # prepares every enabled release without a request
     else:
         try:
             from bremen.platform.models.state import ModelState

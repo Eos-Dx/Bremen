@@ -350,6 +350,7 @@ class ReleaseCache:
                 self._smoke(
                     manifest_document, manifest_bytes, final_dir, reference.model_id,
                 )
+                self._require_installed_fits(staging)
                 marker = self._ready_marker(reference, manifest_document)
                 _write_atomic_json(os.path.join(final_dir, READY_MARKER), marker)
             except BaseException:
@@ -645,6 +646,12 @@ class ReleaseCache:
             if _DIGEST_PATTERN.match(name) and name != exclude
             and os.path.isdir(os.path.join(self.root, name))
         )
+
+    def _require_installed_fits(self, staging: str) -> None:
+        """Before READY: the actual installed bytes (all releases plus this install) must fit the cap."""
+        used = self.cache_bytes() + (_tree_size(staging) if os.path.isdir(staging) else 0)
+        if used > self.max_cache_bytes:
+            raise ReleaseCacheError("insufficient_cache_budget", "installed_size_exceeds_cap")
 
     def _require_capacity(self, digest: str, declared: int) -> None:
         """Strict cap: after eviction, the cache plus this release must fit, or nothing is installed."""
