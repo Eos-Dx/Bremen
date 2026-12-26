@@ -75,7 +75,10 @@ LOCK_DIRNAME = ".locks"
 READY_SCHEMA = "bremen.release-ready.v1"
 
 MAX_MANIFEST_BYTES = 1_048_576
-DEFAULT_MAX_CACHE_BYTES = 8 * 1024**3
+DEFAULT_MAX_CACHE_BYTES = 16 * 1024**3
+#: A release whose READY marker was touched this recently is in use by a job
+#: (every invocation re-reads READY; one invocation is bounded at 120 s).
+ACTIVE_USE_SECONDS = 3600
 INSTALL_BUDGET_FACTOR = 3.0  # venv + wheels expand beyond the declared bytes
 INSTALL_TIMEOUT_SECONDS = 1800
 SMOKE_TIMEOUT_SECONDS = 600
@@ -323,8 +326,9 @@ class ReleaseCache:
         self._check_identity(manifest_document, reference, entry)
         self._check_compatibility(manifest_document)
 
-        self._admit(manifest_document)
+        declared = self._admit(manifest_document)
         self.evict(protected_digests=tuple(protected_digests) + (digest,))
+        self._require_capacity(digest, declared)
 
         with self._install_lock(digest):
             ready = self.read_ready(digest)
@@ -454,7 +458,7 @@ class ReleaseCache:
         access time first.  Protected digests, the digest being installed and
         anything without a READY marker (in-progress work) are never removed,
         and neither is any release a loaded catalog still lists
-        (``record_catalog_releases``).
+        (``record_catalog_releases``) or a job used within ``ACTIVE_USE_SECONDS``.
         """
         self._cleanup_staging()
         protected = set(protected_digests) | catalog_protected_digests()
@@ -478,6 +482,8 @@ class ReleaseCache:
                 age = os.stat(os.path.join(path, READY_MARKER)).st_mtime
             except OSError:
                 continue
+            if time.time() - age < ACTIVE_USE_SECONDS:
+                continue  # used by a job within the active window
             entries.append((age, name, size))
         removed: list[str] = []
         if total <= self.max_cache_bytes:
@@ -615,7 +621,7 @@ class ReleaseCache:
             declared += size
         if declared > self.max_cache_bytes:
             raise ReleaseCacheError("insufficient_cache_budget")
-        need = int(declared * self.free_space_factor) + 16 * 1024**2
+        need = self._expected_install_bytes(declared)
         probe = self.root
         while not os.path.isdir(probe):
             parent = os.path.dirname(probe)
@@ -625,6 +631,25 @@ class ReleaseCache:
         free = shutil.disk_usage(probe).free
         if free < need:
             raise ReleaseCacheError("insufficient_disk")
+        return declared
+
+    def _expected_install_bytes(self, declared: int) -> int:
+        return int(declared * self.free_space_factor) + 16 * 1024**2
+
+    def cache_bytes(self, *, exclude: str | None = None) -> int:
+        if not os.path.isdir(self.root):
+            return 0
+        return sum(
+            _tree_size(os.path.join(self.root, name))
+            for name in os.listdir(self.root)
+            if _DIGEST_PATTERN.match(name) and name != exclude
+            and os.path.isdir(os.path.join(self.root, name))
+        )
+
+    def _require_capacity(self, digest: str, declared: int) -> None:
+        """Strict cap: after eviction, the cache plus this release must fit, or nothing is installed."""
+        if self.cache_bytes(exclude=digest) + self._expected_install_bytes(declared) > self.max_cache_bytes:
+            raise ReleaseCacheError("insufficient_cache_budget", "cache_full_of_protected_releases")
 
     # -- install ---------------------------------------------------------
 

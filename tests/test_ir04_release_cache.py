@@ -1225,6 +1225,7 @@ def test_protected_release_not_evicted(tmp_path):
     _fake_entry(cache, old, size=8192)
     _fake_entry(cache, new, size=8192)
     os.utime(Path(cache.root, old, READY_MARKER), (1, 1))
+    os.utime(Path(cache.root, new, READY_MARKER), (2, 2))
 
     removed = cache.evict(protected_digests=[old])
 
@@ -1252,6 +1253,7 @@ def test_catalog_listed_release_never_evicted(tmp_path, monkeypatch):
     _fake_entry(cache, production, size=8192)
     _fake_entry(cache, research_old, size=8192)
     os.utime(Path(cache.root, production, READY_MARKER), (1, 1))  # least recently used
+    os.utime(Path(cache.root, research_old, READY_MARKER), (2, 2))
     rc.record_catalog_releases("production", [_ListedEntry(production), object()])
 
     assert cache.evict() == [research_old]  # the unlisted release goes, the listed one stays
@@ -1267,6 +1269,42 @@ def test_catalog_protection_replaced_on_rediscovery(tmp_path, monkeypatch):
     rc.record_catalog_releases("research", [_ListedEntry(current)])
     rc.record_catalog_releases("production", [_ListedEntry("not-a-digest")])
     assert rc.catalog_protected_digests() == frozenset({current})
+
+
+def test_release_used_by_active_job_never_evicted(tmp_path):
+    cache = make_cache(tmp_path, FakeS3({}), max_cache_bytes=10 * 1024)
+    idle, active = "5" * 64, "6" * 64
+    _fake_entry(cache, idle, size=8192)
+    _fake_entry(cache, active, size=8192)  # READY just touched: a job is using it
+    os.utime(Path(cache.root, idle, READY_MARKER), (1, 1))
+
+    assert cache.evict() == [idle]
+    assert os.path.exists(os.path.join(cache.root, active))
+
+
+def test_install_rejected_when_protected_releases_leave_no_capacity(tmp_path, monkeypatch):
+    """Strict cap: nothing listed or active is evicted, so the new release is refused before download."""
+    from bremen.platform.models import release_cache as rc
+
+    monkeypatch.setattr(rc, "_CATALOG_RELEASES", {})
+    s3, manifest_bytes, document = serve_release()
+    cache = make_cache(tmp_path, s3, max_cache_bytes=64 * 1024**2)
+    listed = "7" * 64
+    _fake_entry(cache, listed, size=60 * 1024**2)
+    os.utime(Path(cache.root, listed, READY_MARKER), (1, 1))
+    rc.record_catalog_releases("production", [_ListedEntry(listed)])
+
+    with pytest.raises(ReleaseCacheError) as excinfo:
+        cache.install(make_entry(document, manifest_bytes))
+    assert excinfo.value.category == "insufficient_cache_budget"
+    assert os.path.exists(os.path.join(cache.root, listed))
+    assert s3.requested == [f"releases/{RELEASE_ID}/manifest.json"]  # no release object downloaded
+
+
+def test_default_cache_cap_is_16_gib():
+    from bremen.platform.models import release_cache as rc
+
+    assert rc.DEFAULT_MAX_CACHE_BYTES == 16 * 1024**3
 
 
 def test_partial_entries_never_evicted_or_used(tmp_path):
