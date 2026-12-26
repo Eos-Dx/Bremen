@@ -1225,11 +1225,86 @@ def test_protected_release_not_evicted(tmp_path):
     _fake_entry(cache, old, size=8192)
     _fake_entry(cache, new, size=8192)
     os.utime(Path(cache.root, old, READY_MARKER), (1, 1))
+    os.utime(Path(cache.root, new, READY_MARKER), (2, 2))
 
     removed = cache.evict(protected_digests=[old])
 
     assert removed == [new]
     assert os.path.exists(os.path.join(cache.root, old))
+
+
+class _ListedEntry:
+    def __init__(self, digest):
+        self._digest = digest
+
+    def get_runtime_release(self):
+        return {"manifest_sha256": self._digest}
+
+
+def test_catalog_listed_release_never_evicted(tmp_path, monkeypatch):
+    """A research install must not evict a release the production catalog still lists
+    (2026-12-26: the oldest production release was evicted and the deploy golden gate,
+    which refuses cold releases, then blocked every new image)."""
+    from bremen.platform.models import release_cache as rc
+
+    monkeypatch.setattr(rc, "_CATALOG_RELEASES", {})
+    cache = make_cache(tmp_path, FakeS3({}), max_cache_bytes=10 * 1024)
+    production, research_old = "1" * 64, "2" * 64
+    _fake_entry(cache, production, size=8192)
+    _fake_entry(cache, research_old, size=8192)
+    os.utime(Path(cache.root, production, READY_MARKER), (1, 1))  # least recently used
+    os.utime(Path(cache.root, research_old, READY_MARKER), (2, 2))
+    rc.record_catalog_releases("production", [_ListedEntry(production), object()])
+
+    assert cache.evict() == [research_old]  # the unlisted release goes, the listed one stays
+    assert os.path.exists(os.path.join(cache.root, production))
+
+
+def test_catalog_protection_replaced_on_rediscovery(tmp_path, monkeypatch):
+    from bremen.platform.models import release_cache as rc
+
+    monkeypatch.setattr(rc, "_CATALOG_RELEASES", {})
+    withdrawn, current = "3" * 64, "4" * 64
+    rc.record_catalog_releases("research", [_ListedEntry(withdrawn)])
+    rc.record_catalog_releases("research", [_ListedEntry(current)])
+    rc.record_catalog_releases("production", [_ListedEntry("not-a-digest")])
+    assert rc.catalog_protected_digests() == frozenset({current})
+
+
+def test_release_used_by_active_job_never_evicted(tmp_path):
+    cache = make_cache(tmp_path, FakeS3({}), max_cache_bytes=10 * 1024)
+    idle, active = "5" * 64, "6" * 64
+    _fake_entry(cache, idle, size=8192)
+    _fake_entry(cache, active, size=8192)  # READY just touched: a job is using it
+    os.utime(Path(cache.root, idle, READY_MARKER), (1, 1))
+
+    assert cache.evict() == [idle]
+    assert os.path.exists(os.path.join(cache.root, active))
+
+
+def test_install_rejected_when_protected_releases_leave_no_capacity(tmp_path, monkeypatch):
+    """Strict cap: nothing listed or active is evicted, so the new release is refused before download."""
+    from bremen.platform.models import release_cache as rc
+
+    monkeypatch.setattr(rc, "_CATALOG_RELEASES", {})
+    s3, manifest_bytes, document = serve_release()
+    cache = make_cache(tmp_path, s3, max_cache_bytes=64 * 1024**2)
+    listed = "7" * 64
+    _fake_entry(cache, listed, size=60 * 1024**2)
+    os.utime(Path(cache.root, listed, READY_MARKER), (1, 1))
+    rc.record_catalog_releases("production", [_ListedEntry(listed)])
+
+    with pytest.raises(ReleaseCacheError) as excinfo:
+        cache.install(make_entry(document, manifest_bytes))
+    assert excinfo.value.category == "insufficient_cache_budget"
+    assert os.path.exists(os.path.join(cache.root, listed))
+    assert s3.requested == [f"releases/{RELEASE_ID}/manifest.json"]  # no release object downloaded
+
+
+def test_default_cache_cap_is_16_gib():
+    from bremen.platform.models import release_cache as rc
+
+    assert rc.DEFAULT_MAX_CACHE_BYTES == 16 * 1024**3
 
 
 def test_partial_entries_never_evicted_or_used(tmp_path):
@@ -1462,3 +1537,59 @@ def test_golden_tolerance_is_narrow_and_documented():
     )
 
     assert GOLDEN_PROBABILITY_ABS_TOLERANCE == 1e-12
+
+
+def test_installed_size_checked_before_ready(tmp_path, monkeypatch):
+    """Actual installed bytes over the cap fail the install before READY; nothing is left behind."""
+    s3, manifest_bytes, document = serve_release()
+    cache = make_cache(tmp_path, s3, max_cache_bytes=64 * 1024**2)
+    monkeypatch.setattr(cache, "_require_capacity", lambda digest, declared: None)
+    monkeypatch.setattr("bremen.platform.models.release_cache._tree_size", lambda path: 65 * 1024**2)
+    monkeypatch.setattr(cache, "_download_release", lambda *a, **k: None)
+    monkeypatch.setattr(cache, "_install_environments", lambda m, staging, final_dir: os.makedirs(final_dir))
+    monkeypatch.setattr(cache, "_smoke", lambda *a, **k: None)
+    entry = make_entry(document, manifest_bytes)
+    with pytest.raises(ReleaseCacheError) as excinfo:
+        cache.install(entry)
+    assert excinfo.value.category == "insufficient_cache_budget"
+    assert cache.read_ready(cache.resolve(entry).digest) is None
+    assert not os.path.exists(os.path.join(cache.root, cache.resolve(entry).digest))
+
+
+def test_cache_lock_serializes_installers_sharing_a_volume(tmp_path):
+    """Two caches on one root (two Bremen processes) never hold the cache-wide lock together."""
+    first = make_cache(tmp_path, FakeS3({}))
+    second = make_cache(tmp_path, FakeS3({}))
+    order, entered = [], threading.Event()
+
+    def hold():
+        with first._cache_lock():
+            entered.set()
+            time.sleep(0.2)
+            order.append("first-done")
+
+    t = threading.Thread(target=hold)
+    t.start()
+    entered.wait(2)
+    with second._cache_lock():
+        order.append("second-in")
+    t.join()
+    assert order == ["first-done", "second-in"]
+
+
+def test_waiting_installer_reuses_release_installed_meanwhile(tmp_path):
+    s3, manifest_bytes, document = serve_release()
+    cache = make_cache(tmp_path, s3)
+    entry = make_entry(document, manifest_bytes)
+    digest = cache.resolve(entry).digest
+    calls = []
+    real = cache.read_ready
+
+    def read_ready(d):
+        calls.append(d)
+        return {"stub": True} if len(calls) >= 2 else real(d)  # READY appears while waiting for the lock
+
+    cache.read_ready = read_ready
+    cache._installed = lambda reference, ready: ("reused", reference.digest)
+    cache._download_release = lambda *a, **k: pytest.fail("must not download again")
+    assert cache.install(entry) == ("reused", digest)

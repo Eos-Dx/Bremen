@@ -240,6 +240,9 @@ class ResearchCatalog:
         entries = tuple(
             e for e in result.entries if e.workflow_id in RESEARCH_WORKFLOW_IDS
         )
+        from bremen.platform.models.release_cache import record_catalog_releases
+
+        record_catalog_releases("research", entries)
         return ModelRegistry(
             entries=entries,
             unavailable_entries=tuple(result.unavailable_entries),

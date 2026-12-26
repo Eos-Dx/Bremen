@@ -542,6 +542,15 @@ def qualify(cfg, tx):
     verify_budget(name, cfg)
     require(not is_managed(old) or idle(old), 'old no longer drained')
     log('CANDIDATE_READY', digest)
+    log('CACHE_PREPARE_START', digest)
+    prepared = docker('exec', '-i', name, 'python', '-', stage='release cache preparation',
+                      data=(HERE / 'prepare.py').read_bytes(), timeout=cfg.get('prepare_seconds', cfg['golden_seconds']))
+    preps = [line[len(b'PREPARED_OK '):] for line in prepared.stdout.splitlines() if line.startswith(b'PREPARED_OK ')]
+    require(len(preps) == 1, 'release cache preparation report missing')
+    prep = json.loads(preps[0])
+    require(status(new).get('release_fingerprints') == candidate_status.get('release_fingerprints'), 'candidate catalog changed')
+    require(health(new) and status(new)['draining'] and ledger_required(cfg, status(new)), 'candidate degraded after cache preparation')
+    log('CACHE_PREPARED', digest, f"reused {int(prep['reused'])}, installed {len(prep['installed'])}")
     log('GOLDEN_START', digest)
     golden = docker('exec', '-i', name, 'python', '-', stage='release golden smoke',
                     data=(HERE / 'golden.py').read_bytes(), timeout=cfg['golden_seconds'])

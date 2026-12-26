@@ -44,6 +44,7 @@ class DeploymentGate:
             else:
                 from bremen.platform.models.registry import get_registry
                 from bremen.platform.observability.lifecycle import health_snapshot
+                from bremen.platform.models.release_reconciler import release_cache_states
                 ledger = health_snapshot()
                 registry = get_registry()
                 response = JSONResponse({
@@ -53,6 +54,7 @@ class DeploymentGate:
                     "catalog_complete": registry.catalog_status == "available" and not registry.unavailable_count and not registry.rejected_count,
                     "release_fingerprints": {e.model_id: (e.get_runtime_release() or {}).get("manifest_sha256") for e in registry.available_entries},
                     "analytics_ready": ledger.get("ready") is True and not ledger.get("degraded"),
+                    "release_cache": release_cache_states(),
                 }, headers={"Cache-Control": "no-store"})
             await response(scope, receive, send)
             return

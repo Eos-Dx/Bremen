@@ -41,6 +41,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import tempfile
 import time
 import uuid
@@ -56,6 +57,8 @@ from bremen.platform.observability import lifecycle as obs
 
 __all__ = [
     "DEFAULT_MAX_CACHE_BYTES",
+    "catalog_protected_digests",
+    "record_catalog_releases",
     "GOLDEN_PROBABILITY_ABS_TOLERANCE",
     "InstalledRelease",
     "ReleaseCache",
@@ -72,7 +75,10 @@ LOCK_DIRNAME = ".locks"
 READY_SCHEMA = "bremen.release-ready.v1"
 
 MAX_MANIFEST_BYTES = 1_048_576
-DEFAULT_MAX_CACHE_BYTES = 8 * 1024**3
+DEFAULT_MAX_CACHE_BYTES = 16 * 1024**3
+#: A release whose READY marker was touched this recently is in use by a job
+#: (every invocation re-reads READY; one invocation is bounded at 120 s).
+ACTIVE_USE_SECONDS = 3600
 INSTALL_BUDGET_FACTOR = 3.0  # venv + wheels expand beyond the declared bytes
 INSTALL_TIMEOUT_SECONDS = 1800
 SMOKE_TIMEOUT_SECONDS = 600
@@ -84,6 +90,32 @@ SMOKE_TIMEOUT_SECONDS = 600
 GOLDEN_PROBABILITY_ABS_TOLERANCE = 1e-12
 
 _DIGEST_PATTERN = re.compile(r"^[a-f0-9]{64}$")
+
+# Releases each loaded catalog currently lists, by catalog name ("production",
+# "research").  Eviction never removes them: a release a catalog still serves
+# must stay installed, or the deployment golden gate (which refuses cold
+# releases) blocks every later image.  Process-local; replaced on each discovery.
+_CATALOG_RELEASES: dict[str, frozenset[str]] = {}
+_CATALOG_RELEASES_LOCK = threading.Lock()
+
+
+def record_catalog_releases(catalog: str, entries: Any) -> frozenset[str]:
+    """Remember the release digests ``catalog`` lists now, protecting them from eviction."""
+    digests = set()
+    for entry in entries or ():
+        raw = entry.get_runtime_release() if hasattr(entry, "get_runtime_release") else None
+        digest = raw.get("manifest_sha256") if isinstance(raw, Mapping) else None
+        if isinstance(digest, str) and _DIGEST_PATTERN.match(digest):
+            digests.add(digest)
+    frozen = frozenset(digests)
+    with _CATALOG_RELEASES_LOCK:
+        _CATALOG_RELEASES[catalog] = frozen
+    return frozen
+
+
+def catalog_protected_digests() -> frozenset[str]:
+    with _CATALOG_RELEASES_LOCK:
+        return frozenset().union(*_CATALOG_RELEASES.values())
 _AUX_REF_PATTERN = re.compile(r"^@aux/([A-Za-z0-9][A-Za-z0-9._-]{0,63})$")
 
 # Environment configuration (simple, explicit, no new config layer).
@@ -294,36 +326,47 @@ class ReleaseCache:
         self._check_identity(manifest_document, reference, entry)
         self._check_compatibility(manifest_document)
 
-        self._admit(manifest_document)
-        self.evict(protected_digests=tuple(protected_digests) + (digest,))
-
-        with self._install_lock(digest):
+        # One install at a time across every process sharing this cache volume:
+        # admission, eviction, capacity checks and the install itself are serialized,
+        # so concurrent preparers neither duplicate work nor race for capacity.
+        with self._cache_lock():
             ready = self.read_ready(digest)
-            if ready is not None:
+            if ready is not None:  # installed by another process while we waited
                 installed = self._installed(reference, ready)
                 obs.cache_outcome("raced_hit")
                 return installed
+            declared = self._admit(manifest_document)
+            self.evict(protected_digests=tuple(protected_digests) + (digest,))
+            self._require_capacity(digest, declared)
 
-            staging = os.path.join(self.root, f"{STAGING_PREFIX}{digest}-{uuid.uuid4().hex[:8]}")
-            final_dir = os.path.join(self.root, digest)
-            # A directory without a valid READY marker is never executable;
-            # remove leftover partial work before installing at its final path.
-            if os.path.isdir(final_dir):
-                shutil.rmtree(final_dir, ignore_errors=True)
-            os.makedirs(staging, mode=0o700)
-            try:
-                self._download_release(manifest_document, manifest_bytes, staging)
-                self._install_environments(manifest_document, staging, final_dir)
-                self._smoke(
-                    manifest_document, manifest_bytes, final_dir, reference.model_id,
-                )
-                marker = self._ready_marker(reference, manifest_document)
-                _write_atomic_json(os.path.join(final_dir, READY_MARKER), marker)
-            except BaseException:
+            with self._install_lock(digest):
+                ready = self.read_ready(digest)
+                if ready is not None:
+                    installed = self._installed(reference, ready)
+                    obs.cache_outcome("raced_hit")
+                    return installed
+
+                staging = os.path.join(self.root, f"{STAGING_PREFIX}{digest}-{uuid.uuid4().hex[:8]}")
+                final_dir = os.path.join(self.root, digest)
+                # A directory without a valid READY marker is never executable;
+                # remove leftover partial work before installing at its final path.
+                if os.path.isdir(final_dir):
+                    shutil.rmtree(final_dir, ignore_errors=True)
+                os.makedirs(staging, mode=0o700)
+                try:
+                    self._download_release(manifest_document, manifest_bytes, staging)
+                    self._install_environments(manifest_document, staging, final_dir)
+                    self._smoke(
+                        manifest_document, manifest_bytes, final_dir, reference.model_id,
+                    )
+                    self._require_installed_fits(staging)
+                    marker = self._ready_marker(reference, manifest_document)
+                    _write_atomic_json(os.path.join(final_dir, READY_MARKER), marker)
+                except BaseException:
+                    shutil.rmtree(staging, ignore_errors=True)
+                    shutil.rmtree(final_dir, ignore_errors=True)
+                    raise
                 shutil.rmtree(staging, ignore_errors=True)
-                shutil.rmtree(final_dir, ignore_errors=True)
-                raise
-            shutil.rmtree(staging, ignore_errors=True)
 
         ready = self.read_ready(digest)
         if ready is None:  # pragma: no cover - defensive
@@ -423,10 +466,12 @@ class ReleaseCache:
 
         Only entries with a valid READY marker are considered, oldest READY
         access time first.  Protected digests, the digest being installed and
-        anything without a READY marker (in-progress work) are never removed.
+        anything without a READY marker (in-progress work) are never removed,
+        and neither is any release a loaded catalog still lists
+        (``record_catalog_releases``) or a job used within ``ACTIVE_USE_SECONDS``.
         """
         self._cleanup_staging()
-        protected = set(protected_digests)
+        protected = set(protected_digests) | catalog_protected_digests()
         entries: list[tuple[float, str, int]] = []
         total = 0
         if not os.path.isdir(self.root):
@@ -447,6 +492,8 @@ class ReleaseCache:
                 age = os.stat(os.path.join(path, READY_MARKER)).st_mtime
             except OSError:
                 continue
+            if time.time() - age < ACTIVE_USE_SECONDS:
+                continue  # used by a job within the active window
             entries.append((age, name, size))
         removed: list[str] = []
         if total <= self.max_cache_bytes:
@@ -584,7 +631,7 @@ class ReleaseCache:
             declared += size
         if declared > self.max_cache_bytes:
             raise ReleaseCacheError("insufficient_cache_budget")
-        need = int(declared * self.free_space_factor) + 16 * 1024**2
+        need = self._expected_install_bytes(declared)
         probe = self.root
         while not os.path.isdir(probe):
             parent = os.path.dirname(probe)
@@ -594,6 +641,31 @@ class ReleaseCache:
         free = shutil.disk_usage(probe).free
         if free < need:
             raise ReleaseCacheError("insufficient_disk")
+        return declared
+
+    def _expected_install_bytes(self, declared: int) -> int:
+        return int(declared * self.free_space_factor) + 16 * 1024**2
+
+    def cache_bytes(self, *, exclude: str | None = None) -> int:
+        if not os.path.isdir(self.root):
+            return 0
+        return sum(
+            _tree_size(os.path.join(self.root, name))
+            for name in os.listdir(self.root)
+            if _DIGEST_PATTERN.match(name) and name != exclude
+            and os.path.isdir(os.path.join(self.root, name))
+        )
+
+    def _require_installed_fits(self, staging: str) -> None:
+        """Before READY: the actual installed bytes (all releases plus this install) must fit the cap."""
+        used = self.cache_bytes() + (_tree_size(staging) if os.path.isdir(staging) else 0)
+        if used > self.max_cache_bytes:
+            raise ReleaseCacheError("insufficient_cache_budget", "installed_size_exceeds_cap")
+
+    def _require_capacity(self, digest: str, declared: int) -> None:
+        """Strict cap: after eviction, the cache plus this release must fit, or nothing is installed."""
+        if self.cache_bytes(exclude=digest) + self._expected_install_bytes(declared) > self.max_cache_bytes:
+            raise ReleaseCacheError("insufficient_cache_budget", "cache_full_of_protected_releases")
 
     # -- install ---------------------------------------------------------
 
@@ -952,6 +1024,12 @@ class ReleaseCache:
             main_python=str(marker["main_python"]),
             manifest=manifest,
         )
+
+    @contextlib.contextmanager
+    def _cache_lock(self):
+        """Exclusive, cross-process (flock) lock for the whole cache volume."""
+        with self._install_lock("cache"):
+            yield
 
     @contextlib.contextmanager
     def _install_lock(self, digest: str):

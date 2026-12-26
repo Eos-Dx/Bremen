@@ -110,3 +110,21 @@ Full repo pytest/coverage, architecture review, Sonar, actual CI/ECR and live Li
 ## Private CI/CD Control Room
 
 The optional host-side operator console is documented in [PORTAL.md](PORTAL.md). It observes GitHub main CI (read-only optional credential), ECR approval, controller phases and bounded redacted deployment events. It invokes the same controller transaction functions under the same host lock. The portal is private by default, does not enable the CD timer, and does not change any clinical API, model, resource, cache, TLS or recovery policy. Runtime images carry an OCI revision label for commit provenance.
+
+
+## Upgrading an existing host controller
+
+`install-host.sh` is initial installation only. To update `/opt/bremen-cd` after a reviewed merge with passing CI, use `upgrade-controller.sh`:
+
+```
+# from the merged revision; obtain the pin independently, from Git
+PIN=$(shasum -a 256 ops/deployment/controller-files.sha256 | cut -d' ' -f1)
+sudo ops/deployment/upgrade-controller.sh --source ops/deployment --manifest-sha256 "$PIN"
+sudo ops/deployment/upgrade-controller.sh --rollback /opt/bremen-cd/backups/<timestamp>-<pin12>   # if needed
+```
+
+- It holds the controller deployment lock for the whole upgrade, so no deployment can start or be running. It refuses while a transaction exists.
+- It verifies every file against the pinned manifest and compiles each one.
+- It backs up the current files to `/opt/bremen-cd/backups/`, installs atomically, verifies, and rolls back automatically on any failure.
+- It never touches config, state, the event ledger, systemd units, Nginx, containers or the timer, and it is a no-op when the version is already installed. Versions are appended to `/var/lib/bremen-cd/controller-versions`.
+- `controller-files.sha256` must be regenerated whenever a managed file changes (enforced by `tests/test_upgrade_controller.py`).
