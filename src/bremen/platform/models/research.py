@@ -14,7 +14,10 @@ The research namespace reuses the existing platform mechanisms unchanged:
 Research models never enter the production registry, the MRI triage model
 list or its job workflow, and production discovery never accepts the research
 workflow.  The catalog is re-discovered periodically, so a newly published
-research release appears without a Bremen code change or restart.
+research release appears without a Bremen code change or restart.  Between
+full refreshes a lightweight change check (one ``ListObjectsV2`` listing, no
+object downloads) fingerprints the top-level package files discovery reads;
+full re-discovery runs only when that fingerprint changes.
 
 Execution scope of this namespace's ``/runs``: synthetic fixtures shipped
 inside the verified release only (engineering checks).  Real-data research
@@ -50,9 +53,13 @@ RESEARCH_WORKFLOW_ID = "xrd-research"
 RESEARCH_WORKFLOW_IDS = frozenset({RESEARCH_WORKFLOW_ID})
 ENV_RESEARCH_CATALOG_URI = "BREMEN_RESEARCH_CATALOG_URI"
 ENV_RESEARCH_REFRESH_SECONDS = "BREMEN_RESEARCH_CATALOG_REFRESH_SECONDS"
+ENV_RESEARCH_CHECK_SECONDS = "BREMEN_RESEARCH_CATALOG_CHECK_SECONDS"
 ENV_PRODUCTION_CATALOG_URI = "BREMEN_MODEL_CATALOG_URI"
 DEFAULT_REFRESH_SECONDS = 300
 MIN_REFRESH_SECONDS = 30
+DEFAULT_CHECK_SECONDS = 15
+MIN_CHECK_SECONDS = 5
+_FINGERPRINT_FILES = ("manifest.json", "container_requirements.json")
 MAX_RUNS = 200
 
 EXECUTION_SCOPE = "synthetic_fixtures_only"
@@ -117,6 +124,21 @@ def _refresh_seconds(env: Mapping[str, str] | None = None) -> int:
     return max(MIN_REFRESH_SECONDS, value)
 
 
+def _check_seconds(env: Mapping[str, str] | None = None) -> int | None:
+    """Change-check interval; ``0`` disables the check (periodic refresh only)."""
+    env = os.environ if env is None else env
+    raw = str(env.get(ENV_RESEARCH_CHECK_SECONDS, "")).strip()
+    if not raw:
+        return DEFAULT_CHECK_SECONDS
+    try:
+        value = int(raw)
+    except ValueError:
+        return DEFAULT_CHECK_SECONDS
+    if value <= 0:
+        return None
+    return max(MIN_CHECK_SECONDS, value)
+
+
 # ---------------------------------------------------------------------------
 # Catalog (periodic re-discovery, separate registry instance)
 # ---------------------------------------------------------------------------
@@ -128,22 +150,83 @@ class ResearchCatalog:
     refresh_seconds: int = DEFAULT_REFRESH_SECONDS
     s3_client: Any = None
     clock: Callable[[], float] = time.monotonic
+    # ``None`` disables the lightweight change check (periodic refresh only).
+    check_seconds: int | None = None
     _registry: ModelRegistry | None = field(default=None, init=False)
     _loaded_at: float | None = field(default=None, init=False)
+    _checked_at: float | None = field(default=None, init=False)
+    _fingerprint: str | None = field(default=None, init=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False)
     _cache: Any = field(default=None, init=False)
 
     def registry(self, *, force: bool = False) -> ModelRegistry:
         with self._lock:
+            now = self.clock()
             stale = (
                 self._registry is None
                 or self._loaded_at is None
-                or self.clock() - self._loaded_at >= self.refresh_seconds
+                or now - self._loaded_at >= self.refresh_seconds
             )
+            if not (force or stale) and self._check_due(now):
+                self._checked_at = now
+                current = self._listing_fingerprint()
+                # A failed check keeps the current registry (no outage on a
+                # transient listing error); the periodic refresh still runs.
+                stale = current is not None and current != self._fingerprint
             if force or stale:
+                fingerprint = self._listing_fingerprint() if self.check_seconds else None
                 self._registry = self._discover()
-                self._loaded_at = self.clock()
+                self._loaded_at = self._checked_at = self.clock()
+                self._fingerprint = fingerprint
             return self._registry
+
+    def _check_due(self, now: float) -> bool:
+        if not self.check_seconds:
+            return False
+        last = self._checked_at if self._checked_at is not None else self._loaded_at
+        return last is None or now - last >= self.check_seconds
+
+    def _listing_fingerprint(self) -> str | None:
+        """Hash of the top-level package files discovery reads.
+
+        One paginated ``ListObjectsV2`` under the catalog prefix; no object
+        bodies are downloaded.  Returns ``None`` when the listing fails.
+        """
+        import hashlib
+
+        try:
+            bucket, prefix = _prefix_of(self.catalog_uri)
+            client = self.s3_client
+            if client is None:
+                from boto3 import client as _s3_client_builder  # noqa: PLC0415
+
+                client = self.s3_client = _s3_client_builder("s3")
+            digest = hashlib.sha256()
+            pages = client.get_paginator("list_objects_v2").paginate(
+                Bucket=bucket, Prefix=prefix,
+            )
+            for page in pages:
+                for obj in page.get("Contents", []):
+                    key = str(obj.get("Key", ""))
+                    if not key.startswith(prefix):
+                        continue
+                    parts = key[len(prefix):].split("/")
+                    if len(parts) != 2:
+                        continue
+                    name = parts[1]
+                    if name not in _FINGERPRINT_FILES and not name.lower().endswith(".joblib"):
+                        continue
+                    digest.update("\x1f".join((
+                        key,
+                        str(obj.get("ETag", "")),
+                        str(obj.get("Size", "")),
+                        str(obj.get("LastModified", "")),
+                    )).encode())
+                    digest.update(b"\x1e")
+            return digest.hexdigest()
+        except Exception:  # noqa: BLE001 - never surfaces paths or keys
+            _log.warning("research catalog change check failed; keeping current catalog")
+            return None
 
     def _discover(self) -> ModelRegistry:
         from bremen.platform.models.discovery import discover_models
@@ -194,7 +277,11 @@ def get_research_catalog() -> ResearchCatalog | None:
         return None
     with _catalog_lock:
         if _catalog is None or _catalog.catalog_uri != uri:
-            _catalog = ResearchCatalog(catalog_uri=uri, refresh_seconds=_refresh_seconds())
+            _catalog = ResearchCatalog(
+                catalog_uri=uri,
+                refresh_seconds=_refresh_seconds(),
+                check_seconds=_check_seconds(),
+            )
         return _catalog
 
 
