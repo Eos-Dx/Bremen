@@ -378,3 +378,57 @@ def test_cache_preparation_runs_before_golden_smoke_through_the_installer():
     prepare = (here / "prepare.py").read_text()
     assert "cache.install(entry)" in prepare and "READY_MARKER" not in prepare and "_write_atomic_json" not in prepare
     assert "prepare.py" in (here / "install-host.sh").read_text()
+
+
+def test_prepare_uses_the_apps_research_discovery_and_installs_only_missing(monkeypatch, tmp_path):
+    """Regression (2026-12-26): direct discovery without the research workflow allowlist rejected
+    every research package and failed CD preparation."""
+    import runpy
+    import sys
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    here = Path(__file__).resolve().parents[1]
+    calls = {"force": [], "installs": [], "recorded": []}
+
+    class Entry:
+        def __init__(self, model_id, digest):
+            self.model_id, self.availability, self._d = model_id, "available", digest
+
+        def get_runtime_release(self):
+            return {"manifest_sha256": self._d}
+
+    ready = {"a" * 64}
+
+    class Cache:
+        max_cache_bytes = 16 * 1024**3
+
+        def resolve(self, entry):
+            return SimpleNamespace(digest=entry._d)
+
+        def read_ready(self, digest):
+            return {"ok": 1} if digest in ready else None
+
+        def install(self, entry):
+            calls["installs"].append(entry.model_id)
+            ready.add(entry._d)
+
+        def cache_bytes(self):
+            return 0
+
+    production = SimpleNamespace(catalog_status="available", unavailable_count=0, rejected_count=0,
+                                 entries=[Entry("cached", "a" * 64), Entry("missing", "b" * 64)])
+    research = SimpleNamespace(registry=lambda force=False: calls["force"].append(force) or
+                               SimpleNamespace(catalog_status="available", rejected_count=1, unavailable_count=0))
+    monkeypatch.setenv("BREMEN_MODEL_CATALOG_URI", "s3://bucket/catalog/")
+    import bremen.platform.models.discovery as discovery
+    import bremen.platform.models.release_cache as release_cache
+    import bremen.platform.models.research as research_mod
+    monkeypatch.setattr(discovery, "discover_models", lambda uri, **kw: production)
+    monkeypatch.setattr(release_cache, "ReleaseCache", Cache)
+    monkeypatch.setattr(release_cache, "record_catalog_releases", lambda name, entries: calls["recorded"].append(name))
+    monkeypatch.setattr(research_mod, "get_research_catalog", lambda: research)
+    monkeypatch.setattr(sys, "argv", ["prepare.py"])
+    runpy.run_path(str(here / "prepare.py"), run_name="__main__")
+    assert calls["force"] == [True]  # the app's ResearchCatalog discovery, not a bare discover_models
+    assert calls["installs"] == ["missing"] and calls["recorded"] == ["production"]
