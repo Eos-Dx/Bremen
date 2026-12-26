@@ -45,6 +45,8 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        from bremen.platform.models.release_reconciler import stop_release_reconciler
+        stop_release_reconciler()
         obs.shutdown(collector)
 
 

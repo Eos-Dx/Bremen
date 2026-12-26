@@ -91,3 +91,24 @@ def test_interval_configuration():
     assert _interval({"BREMEN_RELEASE_RECONCILE_SECONDS": "0"}) is None
     assert _interval({"BREMEN_RELEASE_RECONCILE_SECONDS": "1"}) == 5
     assert _interval({"BREMEN_RELEASE_RECONCILE_SECONDS": "x"}) == 30
+
+
+def test_app_shutdown_stops_the_process_reconciler(monkeypatch, tmp_path):
+    from bremen.platform.models import release_reconciler as rr
+
+    monkeypatch.setattr(rr, "_reconciler", None)
+    monkeypatch.setenv("BREMEN_RELEASE_RECONCILE_SECONDS", "5")
+    monkeypatch.setattr(rr, "_default_sources", lambda: [])
+    started = rr.start_release_reconciler()
+    assert started is not None and started._thread.is_alive()
+    rr.stop_release_reconciler()
+    started._thread.join(2)
+    assert not started._thread.is_alive() and rr._reconciler is None
+
+
+def test_stopped_reconciler_does_not_continue_a_pass(tmp_path):
+    cache = FakeCache(tmp_path)
+    rec = ReleaseReconciler(lambda: [("research", [Entry("m", "9" * 64)], cache)])
+    rec.stop()
+    rec.reconcile_once()
+    assert cache.installs == []

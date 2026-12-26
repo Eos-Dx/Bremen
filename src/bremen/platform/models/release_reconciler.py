@@ -84,6 +84,8 @@ class ReleaseReconciler:
             for gone in set(self._states) - seen:
                 del self._states[gone]  # withdrawn or disabled: no longer prepared
         for catalog, entry, cache in work:  # sequential: one install at a time
+            if self._stop.is_set():
+                return
             digest = _digest(entry)
             if digest in self._ready_digests and os.path.isfile(os.path.join(cache.root, digest, "READY")):
                 self._set(entry.model_id, catalog, digest, READY)
@@ -153,6 +155,14 @@ def start_release_reconciler() -> ReleaseReconciler | None:
     _reconciler = ReleaseReconciler(_default_sources)
     _reconciler.start(interval)
     return _reconciler
+
+
+def stop_release_reconciler() -> None:
+    """Stop this process's reconciler (app shutdown); a later startup starts a fresh one."""
+    global _reconciler
+    if _reconciler is not None:
+        _reconciler.stop()
+        _reconciler = None
 
 
 def release_cache_states() -> dict[str, dict[str, Any]]:
