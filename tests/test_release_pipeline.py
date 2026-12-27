@@ -63,8 +63,8 @@ def _manifest_cases():
     return [(f["file"], f["expect"]) for f in manifest["fixtures"]]
 
 
-#: Contract schema revision 1.0.1 (master copy owned by ML-OPS).
-TOC_SCHEMA_SHA256 = "6764aa1fec84bcf611668c1127c5ff3071ffed577f9bedfaf2b283cb5e9acc93"
+#: Contract schema revision 1.1.0 (master copy owned by ML-OPS).
+TOC_SCHEMA_SHA256 = "041de0e187d14208c264b20c13aed669eb349d03986da536ab553ee5b3847a61"
 
 
 def test_vendored_schema_is_pinned_revision():
@@ -76,6 +76,21 @@ def test_vendored_schema_is_pinned_revision():
 def test_toc_conformance_fixture(name, expect):
     doc = json.loads((TOC_FIXTURES / name).read_text())
     if expect == "valid":
+        validate_toc(doc)
+    else:
+        with pytest.raises(TocValidationError):
+            validate_toc(doc)
+
+
+@pytest.mark.parametrize("scope,ok", [
+    ("loopback-private", True), ("authenticated-remote-private", True),
+    ("remote", False), ("public", False), ("", False),
+])
+def test_toc_tracking_scope_revision_1_1_0(scope, ok):
+    """Additive enum: existing loopback-private TOCs stay valid; only the two declared scopes are accepted."""
+    doc = json.loads((TOC_FIXTURES / "valid" / "v01_automatic_synthetic.json").read_text())
+    doc["training_run"]["tracking_scope"] = scope
+    if ok:
         validate_toc(doc)
     else:
         with pytest.raises(TocValidationError):

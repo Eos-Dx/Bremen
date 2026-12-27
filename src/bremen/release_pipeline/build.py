@@ -454,7 +454,7 @@ def build_stage(
         "mlflow": {
             "registered_model": name, "version": version, "model_uri": resolved["model_uri"],
             "training_run_id": toc["training_run"]["run_id"],
-            "tracking": "loopback-private (not reachable from this release)",
+            "tracking": f"{toc['training_run']['tracking_scope']} (not reachable from this release)",
         },
         "estimator_sha256": resolved["artifact"]["sha256"],
         "contract_id": block_cfg["contract_id"],

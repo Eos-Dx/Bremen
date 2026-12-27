@@ -235,7 +235,11 @@
    ],
    "properties": {
     "tracking_scope": {
-     "const": "loopback-private"
+     "description": "Where the training run and its registration were tracked (revision 1.1.0, additive). loopback-private: a private MLflow server reached over loopback by the registering process (the platform training workflow). authenticated-remote-private: the private remote MLflow server reached over verified HTTPS by a named, authenticated researcher account; the run's training_record.json names the endpoint and the account.",
+     "enum": [
+      "loopback-private",
+      "authenticated-remote-private"
+     ]
     },
     "experiment_id": {
      "$ref": "#/$defs/nonempty"

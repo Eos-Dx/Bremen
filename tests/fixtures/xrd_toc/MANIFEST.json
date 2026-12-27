@@ -17,6 +17,10 @@
    "file": "valid/v04_automatic_compact_hash_form.json"
   },
   {
+   "expect": "valid",
+   "file": "valid/v05_authenticated_remote_private.json"
+  },
+  {
    "code": "SCHEMA_REQUIRED",
    "expect": "invalid",
    "file": "invalid/i01_missing_golden.json",
@@ -199,7 +203,7 @@
    "path": "$.training_run.run_id"
   },
   {
-   "code": "SCHEMA_CONST",
+   "code": "SCHEMA_ENUM",
    "expect": "invalid",
    "file": "invalid/i27_tracking_scope_remote.json",
    "layer": "SCHEMA",
@@ -321,5 +325,5 @@
  "note": "synthetic values only; every invalid fixture differs from a valid base by one change; codes are this implementation's, path + layer are implementation-neutral",
  "schema": "xrd.toc-conformance-fixtures.v1",
  "toc_schema": "xrd.training-output-contract.v1",
- "toc_schema_sha256": "6764aa1fec84bcf611668c1127c5ff3071ffed577f9bedfaf2b283cb5e9acc93"
+ "toc_schema_sha256": "041de0e187d14208c264b20c13aed669eb349d03986da536ab553ee5b3847a61"
 }
