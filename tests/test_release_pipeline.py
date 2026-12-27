@@ -183,7 +183,8 @@ def test_closure_blocks_on_empty_mirror(tmp_path):
 SPEC = {
     "A": {"name": "xrd-synthetic-generic-a", "version": "3", "n": 32, "seed": 11, "threshold": 0.45,
           "status": "RESEARCH_REFERENCE_ONLY", "sci": "SCIENTIFIC_HYPOTHESIS_NOT_SUPPORTED",
-          "loader": "joblib", "path": "frozen/model.joblib", "source": "binding"},
+          "loader": "joblib", "path": "frozen/model.joblib", "source": "binding",
+          "synthetic": False},  # research labels require empirical data origin
     "B": {"name": "xrd-synthetic-generic-b", "version": "1", "n": 16, "seed": 23, "threshold": 0.52,
           "status": "ENGINEERING_TEST_ONLY", "sci": "NOT_A_SCIENTIFIC_EXPERIMENT",
           "loader": "mlflow.sklearn", "path": "model.pkl", "source": "mlflow"},
@@ -272,6 +273,7 @@ def _make_model(spec: dict[str, Any], root: Path) -> dict[str, Any]:
     toc["golden"]["tolerance"] = {"score_abs": 1e-10, "decision": "exact"}
     toc["thresholds"][0]["value"] = thr
     toc["qualification"].update(status_label=spec["status"], scientific_status=spec["sci"])
+    toc["dataset"]["synthetic"] = spec.get("synthetic", True)
     toc["runtime"]["requirements"] = ["mlflow==3.16.0", "numpy==2.5.4", "scikit-learn==1.9.1"]
     if spec["source"] == "binding":
         toc["generated"]["mode"] = "BINDING_OF_FROZEN_RECORDS"
@@ -502,6 +504,44 @@ def test_resolve_blocks_on_missing_and_inconsistent_inputs(pipeline, monkeypatch
     assert cli.run_stage(ctx2, "resolve", lambda: resolve.resolve_stage(
         ctx2, model_uri=uri, binding_root=str(pipeline["binding_root"]))) == 2
     assert ctx2.load_stage_report("resolve", require_success=False)["reason_code"] == "OUTPUT_CONTRACT_UNRESOLVED"
+
+
+def _with_run_tags(fake, run_tags):
+    def wrapped(ctx, name, version, dest):
+        return dict(fake(ctx, name, version, dest), run_tags=run_tags)
+    return wrapped
+
+
+@pytest.mark.parametrize("run_tags,code", [
+    ({"xrd.provenance_class": "SYNTHETIC"}, None),  # copy agrees with the TOC
+    ({}, None),  # tag absent: the TOC alone decides
+    ({"xrd.provenance_class": "EMPIRICAL"}, "PROVENANCE_MISMATCH"),
+])
+def test_resolve_run_provenance_tag_must_agree_with_toc(pipeline, monkeypatch, run_tags, code):
+    m = pipeline["models"]["B"]  # synthetic TOC from the MLflow run
+    uri = f"models:/{m['spec']['name']}/{m['spec']['version']}"
+    monkeypatch.setattr(resolve, "_mlflow_read", _with_run_tags(_fake_mlflow(pipeline["models"]), run_tags))
+    ctx = _ctx(f"run-prov-{code}-{len(run_tags)}", uri)
+    rc = cli.run_stage(ctx, "resolve", lambda: resolve.resolve_stage(ctx, model_uri=uri))
+    report = ctx.load_stage_report("resolve", require_success=False)
+    assert (rc, report.get("reason_code")) == ((0, None) if code is None else (2, code))
+    if code is None:
+        resolved = json.loads(ctx.from_store_key(report["outputs"]["resolved"]).read_text())
+        assert resolved["toc"]["data_origin"] == "SYNTHETIC"
+
+
+def test_resolve_blocks_synthetic_toc_with_research_labels(pipeline, monkeypatch):
+    m = pipeline["models"]["B"]
+    toc = json.loads(m["files"]["training_output_contract.json"])
+    toc["qualification"].update(status_label="RESEARCH_REFERENCE_ONLY",
+                                scientific_status="SCIENTIFIC_HYPOTHESIS_NOT_SUPPORTED")
+    validate_toc(toc)  # schema-valid: the rule is enforced by the release pipeline
+    m["files"]["training_output_contract.json"] = json.dumps(toc).encode()
+    uri = f"models:/{m['spec']['name']}/{m['spec']['version']}"
+    monkeypatch.setattr(resolve, "_mlflow_read", _fake_mlflow(pipeline["models"]))
+    ctx = _ctx("run-syn-labels", uri)
+    assert cli.run_stage(ctx, "resolve", lambda: resolve.resolve_stage(ctx, model_uri=uri)) == 2
+    assert ctx.load_stage_report("resolve", require_success=False)["reason_code"] == "PROVENANCE_LABEL_INVALID"
 
 
 def test_build_blocks_when_mirror_lacks_transitive(pipeline):

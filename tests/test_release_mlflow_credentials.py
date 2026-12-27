@@ -116,3 +116,51 @@ def test_resolve_mlflow_read_gets_credentials(tmp_path, monkeypatch):
     resolve._mlflow_read(_ctx(tmp_path, _cred(tmp_path)), "m", "1", dest)
     assert seen["env"]["MLFLOW_TRACKING_PASSWORD"] == "s3cr3t-value"
     assert "s3cr3t-value" not in " ".join(map(str, seen["argv"]))
+
+
+def test_mlflow_read_reports_only_the_provenance_run_tag(tmp_path, monkeypatch, capsys):
+    """The standalone reader passes the run's xrd.provenance_class to resolve, and nothing else from the run."""
+    import importlib.util
+    import json
+    import sys
+    import types
+
+    class Exc(Exception):
+        pass
+
+    mv = types.SimpleNamespace(name="m", version="1", status="READY", run_id="r" * 32, tags={},
+                               aliases=[], source="models:/m-1")
+    run = types.SimpleNamespace(data=types.SimpleNamespace(
+        tags={"xrd.provenance_class": "SYNTHETIC", "mlflow.user": "someone"}))
+
+    class Client:
+        def __init__(self, tracking_uri=None):
+            pass
+
+        def get_model_version(self, name, version):
+            return mv
+
+        def get_run(self, run_id):
+            assert run_id == mv.run_id
+            return run
+
+        def list_artifacts(self, run_id, path):
+            return []
+
+    mlflow = types.ModuleType("mlflow")
+    mlflow.__version__ = "stub"
+    mlflow.set_tracking_uri = lambda uri: None
+    mlflow.artifacts = types.SimpleNamespace(download_artifacts=lambda **kw: kw["dst_path"])
+    exceptions = types.ModuleType("mlflow.exceptions")
+    exceptions.MlflowException = Exc
+    tracking = types.ModuleType("mlflow.tracking")
+    tracking.MlflowClient = Client
+    for name, mod in (("mlflow", mlflow), ("mlflow.exceptions", exceptions), ("mlflow.tracking", tracking)):
+        monkeypatch.setitem(sys.modules, name, mod)
+    path = Path(resolve.__file__).with_name("standalone") / "mlflow_read.py"
+    spec = importlib.util.spec_from_file_location("xrd_mlflow_read_under_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.main("http://127.0.0.1:1", "m", "1", str(tmp_path)) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert out["run_tags"] == {"xrd.provenance_class": "SYNTHETIC"}
