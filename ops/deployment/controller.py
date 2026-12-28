@@ -33,6 +33,13 @@ HTTP = build_opener(ProxyHandler({}))
 # it; every other line (including secrets) is skipped without being inspected.
 RUNTIME_ENV = Path('/etc/bremen/bremen.env')
 RESEARCH_KEYS = ('BREMEN_RESEARCH_CATALOG_URI', 'BREMEN_RESEARCH_USERS')
+# Isolated XRD engineering-fixture serving tier (synthetic fixtures only). Production promotion keys are
+# deliberately not allowlisted here: they are added only with the separately approved production activation.
+ENGINEERING_KEYS = ('BREMEN_XRD_ENGINEERING_CATALOG_URI', 'BREMEN_XRD_ENGINEERING_USERS',
+                    'BREMEN_XRD_ENGINEERING_PROMOTION_TRUST')
+RUNTIME_KEYS = RESEARCH_KEYS + ENGINEERING_KEYS
+ENGINEERING_NAMESPACE = 'xrd-production-promotion-engineering'
+_TRUST_LINE = re.compile(r'[A-Za-z0-9][A-Za-z0-9@._+-]{0,127} namespaces="([a-z0-9-]+)" ssh-ed25519 [A-Za-z0-9+/]{68}\Z')
 _S3_PREFIX = re.compile(r's3://([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])/([A-Za-z0-9._/-]+/)\Z')
 _USERS = re.compile(r'[A-Za-z0-9._@-]+(,[A-Za-z0-9._@-]+)*\Z')
 
@@ -334,7 +341,7 @@ def research_config(path=None):
         if not line or line.startswith('#') or '=' not in line:
             continue
         key = line.split('=', 1)[0].strip()
-        if key not in RESEARCH_KEYS:
+        if key not in RUNTIME_KEYS:
             continue  # never inspect other settings
         require(key not in found, f'{key} set more than once in runtime env file')
         found[key] = line.split('=', 1)[1].strip()
@@ -345,7 +352,7 @@ def apply_research_config(overrides, config):
     """File wins for allowlisted keys; '' removes; absent keys keep current values."""
     merged = dict(overrides)
     for key, value in config.items():
-        require(key in RESEARCH_KEYS, 'non-allowlisted runtime override')
+        require(key in RUNTIME_KEYS, 'non-allowlisted runtime override')
         if value == '':
             merged.pop(key, None)
         else:
@@ -361,7 +368,30 @@ def apply_research_config(overrides, config):
     users = merged.get('BREMEN_RESEARCH_USERS')
     if users is not None:
         require(_USERS.match(users.replace(' ', '')) is not None, 'BREMEN_RESEARCH_USERS invalid')
+    _check_engineering(merged)
     return merged
+
+
+def _check_engineering(merged):
+    """Engineering tier: dedicated prefix, no overlap with any other catalog, trust limited to its namespace."""
+    uri = merged.get('BREMEN_XRD_ENGINEERING_CATALOG_URI')
+    if uri is None:
+        return
+    m = _S3_PREFIX.match(uri)
+    require(m is not None, 'BREMEN_XRD_ENGINEERING_CATALOG_URI invalid')
+    for other in ('BREMEN_MODEL_CATALOG_URI', 'BREMEN_RESEARCH_CATALOG_URI', 'BREMEN_XRD_PRODUCTION_CATALOG_URI'):
+        o = _S3_PREFIX.match(merged.get(other, '') or '')
+        if o and o.group(1) == m.group(1):
+            a, b = o.group(2), m.group(2)
+            require(not (a.startswith(b) or b.startswith(a)), f'BREMEN_XRD_ENGINEERING_CATALOG_URI overlaps {other}')
+    users = merged.get('BREMEN_XRD_ENGINEERING_USERS')
+    require(users is not None and _USERS.match(users.replace(' ', '')) is not None, 'BREMEN_XRD_ENGINEERING_USERS invalid')
+    trust = merged.get('BREMEN_XRD_ENGINEERING_PROMOTION_TRUST') or ''
+    lines = [x.strip() for x in trust.split(';') if x.strip()]
+    require(0 < len(lines) <= 8, 'BREMEN_XRD_ENGINEERING_PROMOTION_TRUST required')
+    for line in lines:
+        t = _TRUST_LINE.match(line)
+        require(t is not None and t.group(1) == ENGINEERING_NAMESPACE, 'BREMEN_XRD_ENGINEERING_PROMOTION_TRUST invalid')
 
 
 def clone_args(old, old_image, new_image, cfg, slot, uid, gid):
@@ -523,7 +553,8 @@ def qualify(cfg, tx):
     uid = int(docker('exec', old['name'], 'id', '-u').stdout.strip())
     gid = int(docker('exec', old['name'], 'id', '-g').stdout.strip())
     args, overrides = clone_args(old_inspect, inspect(old_inspect['Image'], image=True), image, cfg, new, uid, gid)
-    log('RUNTIME_CONFIG', digest, 'research=' + (','.join(k for k in RESEARCH_KEYS if k in overrides) or 'none'))
+    log('RUNTIME_CONFIG', digest, 'research=' + (','.join(k for k in RESEARCH_KEYS if k in overrides) or 'none')
+        + ' engineering=' + (','.join(k for k in ENGINEERING_KEYS if k in overrides) or 'none'))
     log('CANDIDATE_START', digest)
     fd, env = tempfile.mkstemp(prefix='bremen-cd-env-', dir='/run')
     try:

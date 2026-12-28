@@ -28,6 +28,7 @@ Jobs run under a tier-scoped owner (`xrd-production:<user>`). They never mix wit
 |---|---|
 | `BREMEN_XRD_PRODUCTION_CATALOG_URI` / `BREMEN_XRD_ENGINEERING_CATALOG_URI` | the tier's catalog prefix. It must not overlap the MRI-triage, research or other-tier catalog (`503 xrd_catalog_overlaps_another_catalog`). Unset: `404 xrd_production_not_configured` |
 | `BREMEN_XRD_PROMOTION_ALLOWED_SIGNERS` / `BREMEN_XRD_ENGINEERING_ALLOWED_SIGNERS` | Bremen's own trust anchor (absolute path; `namespaces="xrd-production-promotion"` / `"xrd-production-promotion-engineering"`). Missing: `503 xrd_trust_anchor_missing` |
+| `BREMEN_XRD_PROMOTION_TRUST` / `BREMEN_XRD_ENGINEERING_PROMOTION_TRUST` | The same trust anchor given inline, for hosts whose container takes no extra mounts: `allowed_signers` lines (separated by `;`), `ed25519` public keys only, each restricted to exactly the tier's own namespace. Bremen writes it to an owner-only file. Setting both forms: `503 xrd_trust_anchor_ambiguous`; any other content: `503 xrd_trust_anchor_invalid`. The host CD passes only the engineering keys through (`ops/deployment/controller.py`); production keys are added only with production activation |
 | `BREMEN_XRD_PROMOTION_REVOKED` / `BREMEN_XRD_ENGINEERING_REVOKED` | optional file of revoked record digests, re-read per request; unreadable means nothing is served |
 
 ## Endpoints

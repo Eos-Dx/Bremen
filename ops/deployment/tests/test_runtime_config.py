@@ -193,3 +193,57 @@ class LogTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+ENG = 's3://bucket/bremen/models/xrd-production-engineering/'
+PUB = 'ssh-ed25519 ' + 'A' * 68
+TRUST = f'xrd-engineering@controller namespaces="xrd-production-promotion-engineering" {PUB}'
+
+
+def engineering(**extra):
+    cfg = {'BREMEN_XRD_ENGINEERING_CATALOG_URI': ENG, 'BREMEN_XRD_ENGINEERING_USERS': 'acceptance-a',
+           'BREMEN_XRD_ENGINEERING_PROMOTION_TRUST': TRUST}
+    cfg.update(extra)
+    return cfg
+
+
+class EngineeringTierTests(unittest.TestCase):
+    """Additive allowlist for the isolated engineering-fixture tier; production promotion keys stay out."""
+
+    def test_read_from_env_file_only_allowlisted_keys(self):
+        text = (f'{SECRET}\nBREMEN_XRD_ENGINEERING_CATALOG_URI={ENG}\nBREMEN_XRD_ENGINEERING_USERS=acceptance-a\n'
+                f'BREMEN_XRD_ENGINEERING_PROMOTION_TRUST={TRUST}\nBREMEN_XRD_PRODUCTION_CATALOG_URI=s3://bucket/p/\n'
+                'BREMEN_XRD_PROMOTION_TRUST=x\n')
+        with EnvFile(text) as path:
+            self.assertEqual(c.research_config(path), engineering())
+
+    def test_valid_engineering_config_passes_through(self):
+        merged = c.apply_research_config(running(BREMEN_RESEARCH_CATALOG_URI=RESEARCH), engineering())
+        for k, v in engineering().items():
+            self.assertEqual(merged[k], v)
+
+    def test_production_promotion_keys_are_not_allowlisted(self):
+        for key in ('BREMEN_XRD_PRODUCTION_CATALOG_URI', 'BREMEN_XRD_PROMOTION_TRUST', 'BREMEN_XRD_PRODUCTION_USERS'):
+            self.assertNotIn(key, c.RUNTIME_KEYS)
+            with self.assertRaises(c.Blocked):
+                c.apply_research_config(running(), {key: 'x'})
+
+    def test_refusals(self):
+        bad = [
+            engineering(BREMEN_XRD_ENGINEERING_CATALOG_URI='s3://bucket/'),
+            engineering(BREMEN_XRD_ENGINEERING_CATALOG_URI='s3://bucket/bremen/models/'),  # contains research
+            engineering(BREMEN_XRD_ENGINEERING_CATALOG_URI=RESEARCH + 'eng/'),
+            engineering(BREMEN_XRD_ENGINEERING_CATALOG_URI=PROD + 'eng/'),
+            engineering(BREMEN_XRD_ENGINEERING_USERS='a;b'),
+            engineering(BREMEN_XRD_ENGINEERING_PROMOTION_TRUST=TRUST.replace('-engineering"', '"')),  # production ns
+            engineering(BREMEN_XRD_ENGINEERING_PROMOTION_TRUST=f'x {PUB}'),
+            engineering(BREMEN_XRD_ENGINEERING_PROMOTION_TRUST=''),
+        ]
+        for cfg in bad:
+            with self.assertRaises(c.Blocked, msg=str(cfg)):
+                c.apply_research_config(running(BREMEN_RESEARCH_CATALOG_URI=RESEARCH), cfg)
+
+    def test_errors_never_echo_values(self):
+        with self.assertRaises(c.Blocked) as err:
+            c.apply_research_config(running(), engineering(BREMEN_XRD_ENGINEERING_PROMOTION_TRUST='secret-ish-value'))
+        self.assertNotIn('secret-ish-value', str(err.exception))

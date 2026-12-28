@@ -22,9 +22,12 @@ MRI-triage registry, its catalog and its routes are not touched. Serving is not 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
+import re
+import tempfile
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -51,6 +54,11 @@ TIER_ENV = {  # catalog URI, trust anchor (allowed_signers), revocation list (op
     ENGINEERING: ("BREMEN_XRD_ENGINEERING_CATALOG_URI", "BREMEN_XRD_ENGINEERING_ALLOWED_SIGNERS",
                   "BREMEN_XRD_ENGINEERING_REVOKED", "BREMEN_XRD_ENGINEERING_USERS"),
 }
+# Inline trust anchor (additive alternative to the anchor file): ``allowed_signers`` lines, public keys only.
+# The container takes no extra mounts, so the host CD passes the anchor through its allowlisted root-owned
+# runtime env file. Every line must name exactly the tier's own signing namespace.
+TIER_TRUST_ENV = {PRODUCTION: "BREMEN_XRD_PROMOTION_TRUST", ENGINEERING: "BREMEN_XRD_ENGINEERING_PROMOTION_TRUST"}
+_TRUST_LINE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9@._+-]{0,127} namespaces="([a-z0-9-]+)" ssh-ed25519 [A-Za-z0-9+/]{68}$')
 MAX_RECORD_BYTES = 65536
 
 
@@ -316,6 +324,33 @@ def tier_catalog_uri(tier: str, env: Mapping[str, str] | None = None) -> str | N
     return uri
 
 
+def inline_trust_anchor(tier: str, value: str) -> str:
+    """Materialize an inline anchor as an owner-only, content-addressed file; refuse anything but the tier's
+    own namespace (an engineering anchor can never admit production records, and the reverse)."""
+    from bremen.release_pipeline.production_promotion import TIERS as PROMOTION_TIERS
+
+    lines = [x.strip() for x in value.replace("\\n", "\n").replace(";", "\n").splitlines() if x.strip()]
+    if not lines or len(lines) > 8:
+        raise ResearchCatalogError("xrd_trust_anchor_invalid", 503)
+    for line in lines:
+        m = _TRUST_LINE.match(line)
+        if m is None or m.group(1) != PROMOTION_TIERS[tier]["namespace"]:
+            raise ResearchCatalogError("xrd_trust_anchor_invalid", 503)
+    body = ("\n".join(lines) + "\n").encode()
+    directory = Path(tempfile.gettempdir()) / f"bremen-xrd-trust-{os.getuid()}"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    if directory.is_symlink() or directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o077:
+        raise ResearchCatalogError("xrd_trust_anchor_invalid", 503)
+    path = directory / f"{tier}-{hashlib.sha256(body).hexdigest()[:32]}"
+    if not path.is_file() or path.read_bytes() != body:
+        fd, tmp = tempfile.mkstemp(dir=directory)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(body)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    return str(path)
+
+
 def get_tier_catalog(tier: str) -> ProductionXrdCatalog | None:
     from bremen.platform.models.research import _check_seconds, _refresh_seconds
 
@@ -327,6 +362,11 @@ def get_tier_catalog(tier: str) -> ProductionXrdCatalog | None:
         return None
     _, anchor_env, revoked_env, _ = TIER_ENV[tier]
     anchor = (os.environ.get(anchor_env) or "").strip()
+    inline = (os.environ.get(TIER_TRUST_ENV[tier]) or "").strip()
+    if anchor and inline:
+        raise ResearchCatalogError("xrd_trust_anchor_ambiguous", 503)
+    if inline:
+        anchor = inline_trust_anchor(tier, inline)
     if not anchor or not os.path.isabs(anchor) or not os.path.isfile(anchor):
         raise ResearchCatalogError("xrd_trust_anchor_missing", 503)
     revoked = (os.environ.get(revoked_env) or "").strip() or None
