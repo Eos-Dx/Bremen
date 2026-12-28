@@ -113,6 +113,9 @@ def create_app(version: str | None = None) -> FastAPI:
     from bremen.api.http.routers import research_hosted
 
     research_hosted.register(app, version)
+    from bremen.api.http.routers import production_xrd
+
+    production_xrd.register(app, version)  # XRD production serving (additive routes)
     from bremen.api.http.routers import ui
 
     ui.register(app, version)
