@@ -24,6 +24,9 @@ def _sha(path):
     return digest.hexdigest()
 
 
+RUN_TAGS_READ = ("xrd.provenance_class",)
+
+
 def _inventory(root):
     files = []
     for base, _dirs, names in os.walk(root):
@@ -68,6 +71,16 @@ def main(tracking_uri, name, version, dest):
     if mv.status != "READY":
         print(json.dumps(out))
         return 0
+    # Run tags the resolve stage cross-checks against the TOC (read only).
+    out["run_tags"] = {}
+    if mv.run_id:
+        try:
+            tags = client.get_run(mv.run_id).data.tags or {}
+        except Exception:  # noqa: BLE001
+            out["error"] = "MLFLOW_UNREACHABLE"
+            print(json.dumps(out))
+            return 3
+        out["run_tags"] = {k: tags[k] for k in RUN_TAGS_READ if k in tags}
     model_dir = os.path.join(dest, "model")
     os.makedirs(model_dir, exist_ok=True)
     mlflow.artifacts.download_artifacts(

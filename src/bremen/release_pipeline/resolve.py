@@ -73,6 +73,10 @@ SOURCE_CAVEAT_LABEL = "SOURCE_NOT_ATTESTED_PRE_CONTRACT"
 #: ``mlflow.pyfunc`` (arbitrary python model directories) is not supported.
 SUPPORTED_RELEASE_LOADERS = frozenset({"joblib", "mlflow.sklearn"})
 _MAX_CANDIDATE_BYTES = 64 * 1024 * 1024
+#: Run tag that, when present, must agree with the TOC data origin.
+PROVENANCE_RUN_TAG = "xrd.provenance_class"
+#: The only labels a TOC with synthetic training data may carry.
+SYNTHETIC_LABELS = ("ENGINEERING_TEST_ONLY", "NOT_A_SCIENTIFIC_EXPERIMENT")
 #: Registry tags that, when present, must agree with the TOC.
 _TAG_CROSSCHECKS = {
     "xrd.model_sha256": ("model", "artifact", "sha256"),
@@ -448,6 +452,15 @@ def resolve_stage(
         ctx.labels.append(SOURCE_CAVEAT_LABEL)
     elif toc["source"]["worktree_clean"] is not True:
         raise StageBlocked("TOC_INVALID", "source.worktree_clean is not attested clean")
+    # Data origin comes only from the TOC (dataset.synthetic); the run tag is a copy that must agree.
+    origin = "SYNTHETIC" if toc["dataset"]["synthetic"] is True else "EMPIRICAL"
+    run_origin = (data.get("run_tags") or {}).get(PROVENANCE_RUN_TAG)
+    if run_origin is not None and run_origin != origin:
+        raise StageBlocked("PROVENANCE_MISMATCH", f"run tag {PROVENANCE_RUN_TAG} differs from TOC dataset.synthetic")
+    # Synthetic training data is engineering-only.
+    if origin == "SYNTHETIC" and (qualification["status_label"], qualification["scientific_status"]) != SYNTHETIC_LABELS:
+        raise StageBlocked("PROVENANCE_LABEL_INVALID",
+                           "synthetic training data must be ENGINEERING_TEST_ONLY / NOT_A_SCIENTIFIC_EXPERIMENT")
     for tag, path in _TAG_CROSSCHECKS.items():
         if tag in mv["tags"] and mv["tags"][tag] != _dig(toc, path):
             raise StageBlocked(
@@ -545,6 +558,7 @@ def resolve_stage(
         },
         "toc": {
             "source": toc_source,
+            "data_origin": origin,
             "sha256_file_bytes": sha256_bytes(toc_bytes),
             "schema_sha256": schema_sha256(),
             "generated_mode": toc["generated"]["mode"],
