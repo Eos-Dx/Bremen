@@ -81,6 +81,15 @@ ENV_VARS = (
     # Path of the runner's temporary, scoped catalog session credentials
     # (research-catalog-sync workflow only; never a credential value).
     "XRD_RESEARCH_CATALOG_CREDENTIALS_FILE",
+    # XRD production serving (production-catalog-sync; additive). Catalog locations and trust-anchor paths
+    # come from the runner profile; credential FILE paths only from the production-/engineering-catalog-s3
+    # capabilities (never credential values). Engineering = the isolated synthetic-fixture tier.
+    "XRD_PRODUCTION_CATALOG_URI",
+    "XRD_PRODUCTION_CATALOG_CREDENTIALS_FILE",
+    "XRD_PROMOTION_ALLOWED_SIGNERS",
+    "XRD_ENGINEERING_CATALOG_URI",
+    "XRD_ENGINEERING_CATALOG_CREDENTIALS_FILE",
+    "XRD_ENGINEERING_PROMOTION_ALLOWED_SIGNERS",
 )
 _RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _FORBIDDEN_EVENT_KEYS = frozenset({"path", "paths", "logged_model_id", "patient_id"})

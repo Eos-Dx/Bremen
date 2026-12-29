@@ -158,6 +158,11 @@ def _parser() -> argparse.ArgumentParser:
                            help="owner xrd.deployment-authorization.v1 record (required)")
     p = add("research-catalog-sync")
     p.add_argument("--namespace", default="research-staging")
+    p = add("production-catalog-sync")
+    p.add_argument("--records-file", required=True,
+                   help="the release controller's active production promotion records (JSON list)")
+    p.add_argument("--tier", choices=("production", "engineering"), default="production",
+                   help="engineering: the isolated synthetic-fixture catalog (ENGINEERING_TEST_ONLY)")
     p = add("rollback")
     p.add_argument("--model-id", required=True)
     p.add_argument("--to", default="previous")
@@ -221,6 +226,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "research-catalog-sync":
         return run_stage(ctx, "research-catalog-sync", lambda: deploy.research_catalog_sync_stage(
             ctx, namespace=args.namespace), force=True)
+    if args.command == "production-catalog-sync":
+        from bremen.release_pipeline.production_promotion import (
+            production_catalog_sync_stage,
+        )
+
+        return run_stage(ctx, "production-catalog-sync", lambda: production_catalog_sync_stage(
+            ctx, records_file=args.records_file, tier=args.tier), force=True)
     if args.command == "prefetch-wheels":
         from bremen.release_pipeline.context import read_json
         from bremen.release_pipeline.target import (

@@ -56,7 +56,7 @@ CREDENTIALS_ENV = "XRD_RESEARCH_CATALOG_CREDENTIALS_FILE"
 CREDENTIALS_SECTION = "xrd-research-catalog"
 
 
-def scoped_s3_client(path_value: str, *, session_factory: Any = None) -> Any:
+def scoped_s3_client(path_value: str, *, session_factory: Any = None, section: str = CREDENTIALS_SECTION) -> Any:
     """S3 client from the runner's owner-only session-credentials file; never the default chain."""
     path = Path(path_value)
     try:
@@ -69,7 +69,7 @@ def scoped_s3_client(path_value: str, *, session_factory: Any = None) -> Any:
     cp = configparser.ConfigParser(interpolation=None)
     try:
         cp.read_string(path.read_text(encoding="utf-8"))
-        sec = cp[CREDENTIALS_SECTION]
+        sec = cp[section]
         key, secret, token = sec["aws_access_key_id"], sec["aws_secret_access_key"], sec["aws_session_token"]
         expires = dt.datetime.fromisoformat(sec["expiration"])
     except (OSError, UnicodeDecodeError, configparser.Error, KeyError, ValueError):

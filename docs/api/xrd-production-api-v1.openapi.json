@@ -1,0 +1,749 @@
+{
+  "components": {
+    "schemas": {
+      "AuthError": {
+        "type": "object"
+      },
+      "Envelope": {
+        "properties": {
+          "approved_model": {
+            "const": true
+          },
+          "clinical_use": {
+            "const": "NOT_APPROVED"
+          },
+          "environment": {
+            "const": "PRODUCTION_SERVING"
+          },
+          "http_request_id": {
+            "type": "string"
+          },
+          "schema": {
+            "const": "bremen.xrd-production-api.v1"
+          },
+          "tier": {
+            "const": "production"
+          }
+        },
+        "required": [
+          "schema",
+          "tier",
+          "environment",
+          "clinical_use",
+          "approved_model",
+          "http_request_id"
+        ],
+        "type": "object"
+      },
+      "Error": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Envelope"
+          },
+          {
+            "properties": {
+              "active_version": {
+                "type": "string"
+              },
+              "error": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "error"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "Job": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Envelope"
+          },
+          {
+            "properties": {
+              "job_id": {
+                "type": "string"
+              },
+              "model": {
+                "type": "object"
+              },
+              "promotion": {
+                "$ref": "#/components/schemas/Promotion"
+              },
+              "release_identity": {
+                "required": [
+                  "promoted_manifest_sha256",
+                  "executed_manifest_digests",
+                  "executed_matches_promoted"
+                ],
+                "type": "object"
+              },
+              "results": {
+                "type": "array"
+              },
+              "status": {
+                "enum": [
+                  "QUEUED",
+                  "RUNNING",
+                  "COMPLETED",
+                  "REFUSED",
+                  "FAILED",
+                  "HELD"
+                ]
+              }
+            },
+            "required": [
+              "job_id",
+              "status",
+              "model",
+              "promotion",
+              "release_identity"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "JobRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "model_id": {
+            "type": "string"
+          },
+          "operation": {
+            "const": "inference"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "object"
+          },
+          "units": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "version": {
+            "description": "Pin the expected active version; 409 if not active.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "model_id",
+          "source"
+        ],
+        "type": "object"
+      },
+      "Model": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Envelope"
+          },
+          {
+            "properties": {
+              "active_version": {
+                "type": "string"
+              },
+              "input_requirements": {
+                "type": "object"
+              },
+              "model_id": {
+                "type": "string"
+              },
+              "promotion": {
+                "$ref": "#/components/schemas/Promotion"
+              },
+              "readiness": {
+                "properties": {
+                  "reasons": {
+                    "type": "array"
+                  },
+                  "status": {
+                    "enum": [
+                      "READY",
+                      "UNAVAILABLE"
+                    ]
+                  },
+                  "verified_manifest_digest": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "status"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "model_id",
+              "active_version",
+              "promotion",
+              "readiness",
+              "input_requirements"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ModelList": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Envelope"
+          },
+          {
+            "properties": {
+              "available_count": {
+                "type": "integer"
+              },
+              "models": {
+                "items": {
+                  "$ref": "#/components/schemas/Model"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "models",
+              "available_count"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "Promotion": {
+        "properties": {
+          "candidate": {
+            "description": "A promoted version waiting for readiness on this host; the active version keeps serving until then.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "clinical_use_authorized": {
+            "const": false
+          },
+          "data_origin": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "intended_use": {
+            "type": "string"
+          },
+          "manifest_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "model_version": {
+            "type": "string"
+          },
+          "policy_id": {
+            "type": "string"
+          },
+          "previous": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "promoted_at": {
+            "type": "string"
+          },
+          "promoted_by": {
+            "type": "string"
+          },
+          "record_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "release_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "record_sha256",
+          "model_version",
+          "release_id",
+          "manifest_sha256",
+          "intended_use",
+          "promoted_by",
+          "promoted_at",
+          "expires_at",
+          "clinical_use_authorized"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "bearerFormat": "JWT",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "Serving of promoted XRD research releases. Not clinical-use approval.",
+    "title": "Bremen XRD Production API (production)",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/jobs": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "Idempotent replay."
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "Created."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not a user of this tier (xrd_production_access_denied)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not configured, model not promoted, or job not found."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Version not active or idempotency conflict."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Authentication or trust anchor not configured, or catalogs overlap."
+          }
+        },
+        "summary": "Run the active (optionally pinned) version"
+      }
+    },
+    "/jobs/{job_id}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "Job."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not a user of this tier (xrd_production_access_denied)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not configured, model not promoted, or job not found."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Authentication or trust anchor not configured, or catalogs overlap."
+          }
+        },
+        "summary": "Execution status, result and executed release identity"
+      }
+    },
+    "/models": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelList"
+                }
+              }
+            },
+            "description": "Models."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not a user of this tier (xrd_production_access_denied)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not configured, model not promoted, or job not found."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Authentication or trust anchor not configured, or catalogs overlap."
+          }
+        },
+        "summary": "Promoted models with active version, promotion and readiness"
+      }
+    },
+    "/models/{model_id}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Model"
+                }
+              }
+            },
+            "description": "Model."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not a user of this tier (xrd_production_access_denied)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not configured, model not promoted, or job not found."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Authentication or trust anchor not configured, or catalogs overlap."
+          }
+        },
+        "summary": "One promoted model"
+      }
+    },
+    "/models/{model_id}/versions/{version}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Model"
+                }
+              }
+            },
+            "description": "Model."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not a user of this tier (xrd_production_access_denied)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not configured, model not promoted, or job not found."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "xrd_version_not_active."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Authentication or trust anchor not configured, or catalogs overlap."
+          }
+        },
+        "summary": "Explicit version selection: 200 only for the active version"
+      }
+    },
+    "/sources/{source_id}/schema": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Schema report."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not a user of this tier (xrd_production_access_denied)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not configured, model not promoted, or job not found."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Authentication or trust anchor not configured, or catalogs overlap."
+          }
+        },
+        "summary": "Input schema discovery (study authorization required for real sources)"
+      }
+    }
+  },
+  "security": [
+    {
+      "bearer": []
+    }
+  ],
+  "servers": [
+    {
+      "url": "/demo/api/production/xrd/v1"
+    }
+  ]
+}

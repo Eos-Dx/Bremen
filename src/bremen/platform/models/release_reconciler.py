@@ -21,7 +21,8 @@ import logging
 import os
 import threading
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +71,10 @@ class ReleaseReconciler:
                                       **({"reason": reason} if reason else {})}
 
     def reconcile_once(self) -> None:
-        from bremen.platform.models.release_cache import ReleaseCacheError, record_catalog_releases
+        from bremen.platform.models.release_cache import (
+            ReleaseCacheError,
+            record_catalog_releases,
+        )
 
         seen: set[str] = set()
         work = []
@@ -141,6 +145,29 @@ def _default_sources() -> list[tuple[str, Any, Any]]:
     research = get_research_catalog()
     if research is not None:
         out.append(("research", research.registry().available_entries, research.release_cache()))
+    out.extend(_xrd_production_sources())
+    return out
+
+
+def _xrd_production_sources() -> list[tuple[str, Any, Any]]:
+    """XRD production serving: served versions and waiting candidates, prepared ahead of activation.
+
+    A misconfigured tier is skipped here (its API reports why); it never stops the other catalogs."""
+    from bremen.platform.models.production_xrd import (
+        ENGINEERING,
+        PRODUCTION,
+        get_tier_catalog,
+    )
+    from bremen.platform.models.research import ResearchCatalogError
+
+    out = []
+    for tier in (PRODUCTION, ENGINEERING):
+        try:
+            catalog = get_tier_catalog(tier)
+        except ResearchCatalogError:
+            continue
+        if catalog is not None:
+            out.append((f"xrd-{tier}-candidates", catalog.reconcile_entries(), catalog.release_cache()))
     return out
 
 
