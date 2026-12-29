@@ -72,6 +72,11 @@ deployment:
 | --- | --- |
 | `BREMEN_RESEARCH_CATALOG_URI` | Research catalog (`s3://bucket/prefix/`); must not overlap `BREMEN_MODEL_CATALOG_URI`. |
 | `BREMEN_RESEARCH_USERS` | Comma-separated Bremen usernames admitted to `/demo/api/research`. |
+| `BREMEN_XRD_ENGINEERING_CATALOG_URI` | Engineering-fixture XRD serving catalog (`s3://bucket/prefix/`). It must be its own prefix and must not overlap the model, research or production XRD catalogs. |
+| `BREMEN_XRD_ENGINEERING_USERS` | Comma-separated Bremen usernames admitted to `/demo/api/production-engineering/xrd/v1`. |
+| `BREMEN_XRD_ENGINEERING_PROMOTION_TRUST` | Inline trust anchor: `allowed_signers` lines (ed25519), separated by `;` or newlines, at most 8. Each line is limited to the `xrd-production-promotion-engineering` namespace. |
+
+The production XRD tier's keys are deliberately **not** allowlisted. Enabling production promotion needs a reviewed controller change.
 
 How the file is applied:
 - For allowlisted keys, the file overrides the running container's value.
@@ -80,7 +85,8 @@ How the file is applied:
 - All other lines are never read, so secrets stay where they are.
 - The file must be a regular file owned by root and not writable by group or others.
 - An invalid or duplicated key blocks the candidate before any side effect. The error names only the key.
-- The log records only which keys were applied (`RUNTIME_CONFIG research=...`).
+- The log records only which keys were applied (`RUNTIME_CONFIG research=... engineering=...`).
+- The file is read **only while deploying a new image digest**. When the approved digest is already active, nothing is read, so a change to the file takes effect at the next new image rollout.
 - Rollback (`abort`) restores the untouched previous container and does not read the file.
 
 ## Recovery
