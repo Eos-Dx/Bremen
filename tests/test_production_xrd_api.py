@@ -509,3 +509,49 @@ def test_step11_openapi_served_committed_and_responses_conform(w):
     for body, part in ((model, schemas["Model"]["allOf"][1]), (job, schemas["Job"]["allOf"][1])):
         assert set(envelope) <= set(body) and set(part["required"]) <= set(body)
     assert set(schemas["Promotion"]["required"]) <= set(model["promotion"])
+
+
+def test_f1_future_dated_record_keeps_the_previous_release_until_it_becomes_valid(w):
+    """Signer clock ahead: the new record is NOT_YET_VALID (never "expired"); the previous release keeps serving."""
+    v1, v2 = w.release(1), w.release(2)
+    w.promote([w.record(v1)])
+    ahead = w.now[0] + timedelta(seconds=15)
+    future = w.record(v2, issued_at=ts(ahead))
+    with pytest.raises(Exception, match="PROMOTION_RECORD_NOT_YET_VALID|not yet valid"):
+        pp.verify_record(Path(future["record_path"]).read_bytes(), Path(future["signature_path"]).read_bytes(),
+                         allowed_signers=w.keys["engineering"][1], now=w.now[0], tier="engineering")
+    w.now[0], base = ahead, w.now[0]
+    w.promote([future], reconcile=False)  # the projection ran on the fast clock
+    w.now[0] = base
+    w.catalogs["engineering"].registry(force=True)
+    assert _active(w) == [(MODEL_ID, "1", v1.digest)]  # not unavailable
+    assert w.job("req-f1-keep-0001").status_code == 202
+    w.now[0] = ahead + timedelta(seconds=1)
+    w.reconcile()
+    w.catalogs["engineering"].registry(force=True)
+    assert _active(w) == [(MODEL_ID, "2", v2.digest)]
+
+
+def test_f1_retention_never_outlives_disable_revocation_or_expiry(w):
+    v1, v2 = w.release(1), w.release(2)
+    item = w.record(v1)
+    w.promote([item])
+    cat = w.catalogs["engineering"]
+    future = w.record(v2, issued_at=ts(w.now[0] + timedelta(hours=1)))
+    w.now[0], base = w.now[0] + timedelta(hours=1), w.now[0]
+    w.promote([future], reconcile=False)
+    w.now[0] = base
+    cat.registry(force=True)
+    assert _active(w) == [(MODEL_ID, "1", v1.digest)]
+    w.revoked.write_text(hashlib.sha256(Path(item["record_path"]).read_bytes()).hexdigest() + "\n")
+    cat.registry(force=True)
+    assert _active(w) == []  # the retained record's own revocation still wins
+    w.revoked.write_text("")
+    cat.registry(force=True)
+    w.now[0] = base + timedelta(days=31)  # retained record expired
+    cat.registry(force=True)
+    assert _active(w) == []
+    w.now[0] = base
+    w.promote([])  # explicit disable removes the pointer: nothing is retained
+    cat.registry(force=True)
+    assert _active(w) == []

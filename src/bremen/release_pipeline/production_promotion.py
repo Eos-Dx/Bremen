@@ -138,7 +138,9 @@ def verify_record(data: bytes, sig: bytes, *, allowed_signers: Path, now: dateti
         raise StageBlocked("PROMOTION_RECORD_REVOKED", sha[:16])
     issued, expires = _ts(rec["issued_at"]), _ts(rec["expires_at"])
     now = now or datetime.now(UTC)
-    if not issued <= now < expires:
+    if now < issued:  # signer clock ahead: not yet valid, never "expired"
+        raise StageBlocked("PROMOTION_RECORD_NOT_YET_VALID", rec["issued_at"])
+    if now >= expires:
         raise StageBlocked("PROMOTION_RECORD_EXPIRED", rec["expires_at"])
     return {**rec, "_sha256": sha, "_tier": tier}
 
