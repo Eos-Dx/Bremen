@@ -134,3 +134,26 @@ sudo ops/deployment/upgrade-controller.sh --rollback /opt/bremen-cd/backups/<tim
 - It backs up the current files to `/opt/bremen-cd/backups/`, installs atomically, verifies, and rolls back automatically on any failure.
 - It never touches config, state, the event ledger, systemd units, Nginx, containers or the timer, and it is a no-op when the version is already installed. Versions are appended to `/var/lib/bremen-cd/controller-versions`.
 - `controller-files.sha256` must be regenerated whenever a managed file changes (enforced by `tests/test_upgrade_controller.py`).
+
+### Hosts without Git
+
+When the host has no Git checkout, copy the merged files over and run the installer only from a root-owned copy:
+
+```
+# on a workstation, in a clean checkout of the merged revision
+git status --porcelain                      # must be empty
+PIN=$(shasum -a 256 ops/deployment/controller-files.sha256 | cut -d' ' -f1)
+UPG=$(shasum -a 256 ops/deployment/upgrade-controller.sh | cut -d' ' -f1)
+scp -r ops/deployment <host>:cd-upgrade-<rev>/
+
+# on the host
+sudo install -d -m 700 -o root -g root /root/cd-upgrade-<rev>
+sudo cp -r ~/cd-upgrade-<rev>/deployment/. /root/cd-upgrade-<rev>/
+sudo sha256sum /root/cd-upgrade-<rev>/upgrade-controller.sh      # must equal $UPG
+sudo bash /root/cd-upgrade-<rev>/upgrade-controller.sh --source /root/cd-upgrade-<rev> --manifest-sha256 "$PIN"
+```
+
+- Both pins come from the workstation's Git checkout, never from the copied files.
+- The installer verifies every managed file against the pinned manifest, so a modified copy is refused.
+- It prints `UPGRADED <pin12> backup=<dir>`. Keep that directory for `--rollback`.
+- The upgrade does not apply runtime settings. Those take effect at the next new image rollout (see *Runtime configuration overrides*).
