@@ -29,6 +29,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterable
@@ -78,13 +79,23 @@ def _ts(value: Any) -> datetime:
     return datetime.fromisoformat(value)
 
 
+VERIFIER_PATH = "/usr/bin:/bin"
+
+
 def ssh_verify(data: bytes, sig: bytes, *, allowed_signers: str, principal: str, namespace: str) -> bool:
+    """``ssh-keygen -Y verify``. A missing or hung verifier refuses (fail closed) with a structured code."""
+    keygen = shutil.which("ssh-keygen", path=VERIFIER_PATH)
+    if keygen is None:
+        raise StageBlocked("PROMOTION_VERIFIER_UNAVAILABLE", "ssh-keygen unavailable: record signature not verified")
     with tempfile.TemporaryDirectory(prefix="bremen-promo-verify-") as d:
         sp = Path(d) / "record.sig"
         sp.write_bytes(sig)
-        proc = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", allowed_signers, "-I", principal,
-                               "-n", namespace, "-s", str(sp)], input=data, capture_output=True, timeout=30,
-                              env={"PATH": "/usr/bin:/bin"}, check=False)
+        try:
+            proc = subprocess.run([keygen, "-Y", "verify", "-f", allowed_signers, "-I", principal,
+                                   "-n", namespace, "-s", str(sp)], input=data, capture_output=True, timeout=30,
+                                  env={"PATH": VERIFIER_PATH}, check=False)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise StageBlocked("PROMOTION_VERIFIER_UNAVAILABLE", type(exc).__name__) from None
         return proc.returncode == 0
 
 

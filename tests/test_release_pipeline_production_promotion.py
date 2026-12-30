@@ -473,3 +473,11 @@ def test_stage_reads_its_configuration_through_the_real_pipeline_env(w, tmp_path
     wrong.write_text(json.dumps({"tier": "engineering", "records": [names]}))
     with pytest.raises(StageBlocked):
         pp.production_catalog_sync_stage(SimpleNamespace(env=env), records_file=str(wrong), s3_client=w.s3, now=NOW)
+
+
+def test_ssh_verify_without_ssh_keygen_is_a_structured_refusal(monkeypatch, tmp_path):
+    from bremen.release_pipeline.errors import StageBlocked
+    monkeypatch.setattr(pp, "VERIFIER_PATH", str(tmp_path))
+    with pytest.raises(StageBlocked) as exc:
+        pp.ssh_verify(b"{}", b"sig", allowed_signers=str(tmp_path / "a"), principal="p", namespace="n")
+    assert exc.value.reason_code == "PROMOTION_VERIFIER_UNAVAILABLE"
