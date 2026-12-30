@@ -390,6 +390,26 @@ def test_step6_failed_verification_keeps_serving_previous(w):
     assert _active(w) == [(MODEL_ID, "1", v1.digest)]
 
 
+def test_step6c_missing_signature_verifier_fails_closed_not_500(w, monkeypatch, tmp_path):
+    """Without ssh-keygen in the runtime, nothing is admitted and the API answers normally (never a 500)."""
+    v1 = w.release(1)
+    w.promote([w.record(v1)])
+    assert _active(w) == [(MODEL_ID, "1", v1.digest)]
+    with monkeypatch.context() as m:
+        m.setattr(pp, "VERIFIER_PATH", str(tmp_path / "no-ssh-keygen-here"))
+        r = w.get("/models")
+        assert r.status_code == 200 and r.json()["models"] == []
+    assert _active(w) == [(MODEL_ID, "1", v1.digest)]
+
+
+def test_runtime_image_ships_the_signature_verifier():
+    """The runtime image must contain ssh-keygen: promotion records are verified with it at admission."""
+    dockerfile = (Path(__file__).resolve().parents[1] / "Dockerfile").read_text()
+    base = dockerfile.split("FROM python:3.13-slim AS base", 1)[1].split("\nFROM ", 1)[0]
+    assert "openssh-client" in base
+    assert "FROM base AS production" in dockerfile
+
+
 def test_step7_concurrent_promotions_one_wins_api_serves_winner(w):
     v1, v2, v3 = w.release(1), w.release(2), w.release(3)
     w.promote([w.record(v1)])
