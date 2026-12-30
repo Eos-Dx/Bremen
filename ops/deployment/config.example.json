@@ -29,5 +29,6 @@
   "candidate_memory_mib": 0,
   "host_reserve_mib": 1024,
   "candidate_cpus": 0,
-  "managed_acceptance_confirmed": false
+  "managed_acceptance_confirmed": false,
+  "memory_recovery": {"enabled": false, "drop_caches": 2}
 }

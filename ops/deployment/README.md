@@ -89,6 +89,23 @@ How the file is applied:
 - The file is read **only while deploying a new image digest**. When the approved digest is already active, nothing is read, so a change to the file takes effect at the next new image rollout.
 - Rollback (`abort`) restores the untouched previous container and does not read the file.
 
+## Memory recovery before a deployment (opt-in)
+
+The preflight memory check refuses a candidate when `MemAvailable` is below `max(min_available_mib, candidate_memory_mib + host_reserve_mib)`. On a small host, much of the missing memory is often clean, reclaimable kernel cache (page cache, dentries and inodes). With `memory_recovery` enabled, the controller may ask the kernel to drop that cache once before giving up:
+
+```json
+"memory_recovery": {"enabled": true, "drop_caches": 2}
+```
+
+- It runs **only** when the preflight memory check in `prepare` refuses. The post-pull rechecks never recover.
+- It runs only when the active managed slot reports no pending (queued) and no in-flight inference jobs. Otherwise it logs `MEMORY_RECOVERY_SKIPPED` and blocks as before, and the attempt is not consumed.
+- There is **at most one attempt per candidate image digest**. The attempt is written to `state.json` (`memory_recovery`, the last 32 digests) before the kernel write, so a timer re-run, a crash or an operator Continue never repeats it for that digest. A new digest gets its own single attempt.
+- The action is `sync`, then writing `drop_caches` (1 = page cache, 2 = dentries and inodes, 3 = both) to `/proc/sys/vm/drop_caches`. Nothing else is done: no container is restarted or stopped, no image is removed, and nothing on disk, including the release cache, is deleted. Dropped cache is simply re-read from disk later.
+- The **same** resource gate then runs again with unchanged thresholds. If it still refuses, the deployment stays `DEPLOYMENT_BLOCKED`.
+- Every attempt records `MemAvailable`, `SReclaimable` and `Cached` (MiB) before and after, plus the duration, both in `state.json` and in the events `MEMORY_RECOVERY_START`, `MEMORY_RECOVERY_OK` and `MEMORY_RECOVERY_INSUFFICIENT`, which the portal history exports.
+- It is absent or `enabled: false` by default, which keeps the previous behaviour exactly. A malformed value blocks before any side effect.
+- Dropping caches causes a short burst of disk reads while the cache refills. It is no substitute for a correct memory budget; see the resource-gate text above.
+
 ## Recovery
 
 - Inspect `sudo bremen-deploy status` and service journal. For `prepared`, `qualifying`, `legacy-maintenance` or `switching`, `sudo bremen-deploy abort` restores the route. Managed rollback authenticates old upstream before stopping candidate and reopening old gate. For legacy, first abort restores ingress but retains `legacy-restored` journal; verify actual upstream using reviewed Nginx/live routing evidence, then explicitly `sudo bremen-deploy abort --legacy-route-verified`. Never attest just because direct health works. Failures retain journal and timer pauses. A rejected digest is quarantined only after recovery is verified. Preflight failures before journal creation are retried later.

@@ -51,13 +51,13 @@ REASONS = frozenset({
     "operator requires a managed active slot", "operator requires a managed transaction",
     "operator selection changed", "operator requires maintenance acknowledgement",
     "operator retry requires quarantined approved digest", "operator selection already active",
-    "controller lock busy", "operator continue", "operator recover", "operator retry",
+    "inference jobs queued or running", "memory recovery: unavailable", "controller lock busy", "operator continue", "operator recover", "operator retry",
     "operator finalize", "operator resume", "operator recovery requested",
     "plan only; candidate starts after old quiescence", "catalog and release-bound golden checks passed",
     "DEPLOYED", "ROLLBACK_OK", "ROLLBACK_FAILED", "FINALIZE_FAILED",
 })
 STAGES = frozenset({
-    "AWS CLI", "ECR login", "immutable image pull", "candidate create", "release cache preparation", "release golden smoke",
+    "filesystem sync", "AWS CLI", "ECR login", "immutable image pull", "candidate create", "release cache preparation", "release golden smoke",
     "proxied health", "proxied identity check", "legacy maintenance probe", "nginx effective config",
     "nginx config test", "nginx reload", "restorecon", "inspect", "docker", "port check",
     "kernel memory limit", "kernel CPU limit", "candidate existence", "stop unadmitted candidate",
@@ -70,6 +70,7 @@ EVENTS = frozenset({
     "DEPLOYED", "ROLLBACK_START", "ROLLBACK_OK", "ROLLBACK_FAILED", "FINALIZE_FAILED",
     "DEPLOYMENT_ERROR", "DEPLOYMENT_BLOCKED", "ERROR", "TEAMS_NOTIFICATION_FAILED",
     "OPERATOR_REQUEST", "OPERATOR_REJECTED", "OPERATOR_FINISHED", "OPERATOR_RETRY", "PORTAL_INSTALLED",
+    "MEMORY_RECOVERY_START", "MEMORY_RECOVERY_OK", "MEMORY_RECOVERY_INSUFFICIENT", "MEMORY_RECOVERY_SKIPPED",
 })
 
 
@@ -82,6 +83,8 @@ def safe_reason(detail: str) -> str:
     if match and match.group(1) in STAGES:
         return detail
     if re.fullmatch(r"reused [0-9]{1,3}, installed [0-9]{1,3}", detail):
+        return detail
+    if re.fullmatch(r"(before|after [0-9]{1,6}ms) MemAvailable=[0-9]{1,7}MiB SReclaimable=[0-9]{1,7}MiB Cached=[0-9]{1,7}MiB", detail):
         return detail
     if re.fullmatch(r"active bremen-cd-(8080|8081)-[0-9a-f]{12}-[0-9a-f]{6} on (8080|8081); previous retained stopped", detail):
         return detail

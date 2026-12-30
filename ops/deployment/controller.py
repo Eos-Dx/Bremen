@@ -29,6 +29,11 @@ ROUTE = re.compile(rb'(?m)^([ \t]*)proxy_pass\s+http://127\.0\.0\.1:(8080|8081);
 CONTROL = '/run/bremen-cd-control'
 ANALYTICS = '/var/lib/bremen-observability'
 HTTP = build_opener(ProxyHandler({}))
+MEMORY_BLOCK = 'insufficient memory for bounded candidate'
+MEMINFO = Path('/proc/meminfo')
+MEMINFO_KEYS = ('MemAvailable', 'SReclaimable', 'Cached')
+DROP_CACHES = Path('/proc/sys/vm/drop_caches')
+RECOVERY_KEEP = 32
 # Host runtime configuration. Only the allowlisted keys below are ever read from
 # it; every other line (including secrets) is skipped without being inspected.
 RUNTIME_ENV = Path('/etc/bremen/bremen.env')
@@ -235,10 +240,85 @@ def resource_gate(cfg):
     require(type(cap) is int and cap >= 512 and type(reserve) is int and reserve >= 768,
             'explicit candidate memory and host reserve required')
     require(type(cpus) in (int, float) and 0 < cpus <= 2, 'explicit candidate CPU budget required')
-    mem = Path('/proc/meminfo').read_text()
+    mem = MEMINFO.read_text()
     avail = int(re.search(r'^MemAvailable:\s+(\d+)', mem, re.MULTILINE)[1]) // 1024
-    require(avail >= max(cfg['min_available_mib'], cap + reserve), 'insufficient memory for bounded candidate')
+    require(avail >= max(cfg['min_available_mib'], cap + reserve), MEMORY_BLOCK)
     require(shutil.disk_usage('/').free >= cfg['min_disk_gib'] * 1024**3, 'insufficient free disk')
+
+
+def recovery_config(cfg):
+    """``memory_recovery`` is opt-in. Absent or ``enabled: false`` keeps the preflight exactly as before."""
+    rc = cfg.get('memory_recovery')
+    if rc is None:
+        return None
+    require(type(rc) is dict and set(rc) <= {'enabled', 'drop_caches'} and type(rc.get('enabled')) is bool,
+            'invalid memory_recovery configuration')
+    level = rc.get('drop_caches', 1)
+    require(type(level) is int and level in (1, 2, 3), 'invalid memory_recovery configuration')
+    return {'drop_caches': level} if rc['enabled'] else None
+
+
+def meminfo_mib():
+    text = MEMINFO.read_text()
+    out = {}
+    for key in MEMINFO_KEYS:
+        match = re.search(rf'^{key}:\s+(\d+) kB$', text, re.MULTILINE)
+        require(match is not None, 'meminfo incomplete')
+        out[key] = int(match[1]) // 1024
+    return out
+
+
+def _mem_detail(prefix, values):
+    return prefix + ' ' + ' '.join(f'{k}={values[k]}MiB' for k in MEMINFO_KEYS)
+
+
+def preflight_resources(cfg, st, old, digest):
+    """The existing resource gate. Only when its memory check refuses, and only if configured, the controller
+    asks the kernel once per candidate digest to drop clean, reclaimable caches (sync, then drop_caches), then
+    re-runs the same gate with the same thresholds. It never touches containers, images or the release cache
+    on disk; a refusal after recovery stays DEPLOYMENT_BLOCKED."""
+    try:
+        resource_gate(cfg)
+        return
+    except Blocked as exc:
+        if str(exc) != MEMORY_BLOCK:
+            raise
+        rc = recovery_config(cfg)
+        attempts = st.get('memory_recovery') or {}
+        if rc is None or digest in attempts or not is_managed(old):
+            raise
+    v = status(old)
+    if v['pending'] or v['inflight']:
+        log('MEMORY_RECOVERY_SKIPPED', digest, 'inference jobs queued or running')
+        raise Blocked(MEMORY_BLOCK)
+    before = meminfo_mib()
+    attempts[digest] = {'epoch': int(time.time()), 'level': rc['drop_caches'], 'before_mib': before,
+                        'result': 'STARTED'}
+    for stale in list(attempts)[:-RECOVERY_KEEP]:
+        attempts.pop(stale)
+    st['memory_recovery'] = attempts
+    save(STATE, st)  # recorded before acting: a crash or retry can never repeat it for this digest
+    log('MEMORY_RECOVERY_START', digest, _mem_detail('before', before))
+    started = time.monotonic()
+    try:
+        run(['sync'], 'filesystem sync', timeout=120)
+        DROP_CACHES.write_text(f"{rc['drop_caches']}\n")
+    except OSError:
+        raise Blocked('memory recovery: unavailable') from None
+    finally:
+        elapsed_ms = round((time.monotonic() - started) * 1000)
+    after = meminfo_mib()
+    attempts[digest].update(after_mib=after, duration_ms=elapsed_ms)
+    try:
+        resource_gate(cfg)
+    except Blocked as exc:
+        attempts[digest]['result'] = 'INSUFFICIENT' if str(exc) == MEMORY_BLOCK else 'BLOCKED'
+        save(STATE, st)
+        log('MEMORY_RECOVERY_INSUFFICIENT', digest, _mem_detail(f'after {elapsed_ms}ms', after))
+        raise
+    attempts[digest]['result'] = 'RECOVERED'
+    save(STATE, st)
+    log('MEMORY_RECOVERY_OK', digest, _mem_detail(f'after {elapsed_ms}ms', after))
 
 
 def idle(slot):
@@ -517,7 +597,7 @@ def prepare(cfg, st, expected_digest=None):
         proxy_health(cfg, old)
     old_models = catalog(old['port'])
     require(set(cfg['required_models']) <= old_models, 'active missing required models')
-    resource_gate(cfg)
+    preflight_resources(cfg, st, old, digest)
     port = 8080 if old['port'] == 8081 else 8081
     require(not run(['ss', '-H', '-lnt', f'sport = :{port}'], 'port check').stdout.strip(), 'candidate port occupied')
     route = find_route(cfg['nginx_config'], old['port'])
