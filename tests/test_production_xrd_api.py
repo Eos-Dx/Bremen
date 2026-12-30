@@ -555,3 +555,14 @@ def test_f1_retention_never_outlives_disable_revocation_or_expiry(w):
     w.promote([])  # explicit disable removes the pointer: nothing is retained
     cat.registry(force=True)
     assert _active(w) == []
+
+
+def test_f1_minor_skew_activates_immediately(w):
+    """A record dated within ISSUED_AT_SKEW (5 s) ahead is admitted at once; beyond it, the previous release stays."""
+    v1, v2 = w.release(1), w.release(2)
+    w.promote([w.record(v1)])
+    minor = w.record(v2, issued_at=ts(w.now[0] + pp.ISSUED_AT_SKEW - timedelta(seconds=1)))
+    w.promote([minor])
+    w.catalogs["engineering"].registry(force=True)
+    assert _active(w) == [(MODEL_ID, "2", v2.digest)]
+    assert pp.ISSUED_AT_SKEW == timedelta(seconds=5)
