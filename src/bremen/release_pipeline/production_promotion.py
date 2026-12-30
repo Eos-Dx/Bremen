@@ -33,7 +33,7 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -105,6 +105,11 @@ def _tier(tier: str) -> dict[str, str]:
     return TIERS[tier]
 
 
+# Tolerated forward skew of the signing controller's clock, applied ONLY to issued_at (not-before).
+# Expiry, revocation, signature and disable checks are never relaxed. Hosts must run standard NTP.
+ISSUED_AT_SKEW = timedelta(seconds=5)
+
+
 def verify_record(data: bytes, sig: bytes, *, allowed_signers: Path, now: datetime | None = None,
                   revoked: Iterable[str] = (), verify: Callable[..., bool] = ssh_verify,
                   tier: str = PRODUCTION) -> dict[str, Any]:
@@ -138,7 +143,9 @@ def verify_record(data: bytes, sig: bytes, *, allowed_signers: Path, now: dateti
         raise StageBlocked("PROMOTION_RECORD_REVOKED", sha[:16])
     issued, expires = _ts(rec["issued_at"]), _ts(rec["expires_at"])
     now = now or datetime.now(UTC)
-    if not issued <= now < expires:
+    if now < issued - ISSUED_AT_SKEW:  # signer clock ahead beyond tolerance: not yet valid, never "expired"
+        raise StageBlocked("PROMOTION_RECORD_NOT_YET_VALID", rec["issued_at"])
+    if now >= expires:
         raise StageBlocked("PROMOTION_RECORD_EXPIRED", rec["expires_at"])
     return {**rec, "_sha256": sha, "_tier": tier}
 

@@ -187,8 +187,13 @@ class ProductionXrdCatalog(ResearchCatalog):
                 admitted[entry.model_id] = (entry, promo)
                 continue
             previous = self._served.get(entry.model_id)
-            if reason == "binding_mismatch" and previous is not None and self._still_valid(previous[1]):
-                admitted[entry.model_id] = previous  # pointer moved mid-read: keep the served version
+            if reason in CANDIDATE_REFUSALS and previous is not None and self._still_valid(previous[1]):
+                # The pointer names a NEW record that is not admissible (moved mid-read, not yet valid because
+                # the signer's clock is ahead, or invalid): keep serving the previous release, but only while its
+                # own record is still unrevoked and unexpired. A removed pointer (disable) never reaches here.
+                admitted[entry.model_id] = previous
+                _log.warning("bremen.xrd_%s.candidate_refused_previous_retained\tmodel=%s\treason=%s", self.tier,
+                             entry.model_id[:64], reason)
                 continue
             rejected += 1
             _log.warning("bremen.xrd_%s.admission_refused\tmodel=%s\treason=%s", self.tier,
@@ -273,6 +278,11 @@ class ProductionXrdCatalog(ResearchCatalog):
         with self._serve_lock:
             return tuple(e for e, _ in self._served.values()) + tuple(e for e, _ in self._candidates.values())
 
+
+# Refusals that concern the NEW record the pointer names. Only these keep the previous release serving
+# (while its own record stays unrevoked and unexpired). Verifier, catalog or revocation-list failures fail closed.
+CANDIDATE_REFUSALS = frozenset({"binding_mismatch", "promotion_record_not_yet_valid", "promotion_record_invalid",
+                                "promotion_record_untrusted"})
 
 class PinnedCatalog:
     """The production catalog as one job sees it: the entry admitted at submission, for the whole job.

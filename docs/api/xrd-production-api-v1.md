@@ -31,6 +31,8 @@ Jobs run under a tier-scoped owner (`xrd-production:<user>`). They never mix wit
 | `BREMEN_XRD_PROMOTION_TRUST` / `BREMEN_XRD_ENGINEERING_PROMOTION_TRUST` | The same trust anchor given inline, for hosts whose container takes no extra mounts: `allowed_signers` lines (separated by `;`), `ed25519` public keys only, each restricted to exactly the tier's own namespace. Bremen writes it to an owner-only file. Setting both forms: `503 xrd_trust_anchor_ambiguous`; any other content: `503 xrd_trust_anchor_invalid`. The host CD passes only the engineering keys through (`ops/deployment/controller.py`); production keys are added only with production activation |
 | `BREMEN_XRD_PROMOTION_REVOKED` / `BREMEN_XRD_ENGINEERING_REVOKED` | optional file of revoked record digests, re-read per request; unreadable means nothing is served |
 
+**Time prerequisite.** The signing controller host and the Bremen host must run standard NTP time synchronisation. Bremen tolerates at most 5 s of forward skew on a record's `issued_at` (`ISSUED_AT_SKEW`). A record dated further ahead is refused as `PROMOTION_RECORD_NOT_YET_VALID`, and the previously authorized release keeps serving until it becomes valid. Expiry, revocation, signature and disable checks have no tolerance.
+
 ## Endpoints
 
 | Method and path | Result |
